@@ -52,6 +52,7 @@ type poemLineSlot struct {
 	lineNum   int
 	stanzaIdx int
 	el        ui.Element
+	textEl    ui.Element
 }
 
 type selectionHandleSpec struct {
@@ -60,12 +61,14 @@ type selectionHandleSpec struct {
 	slot       poemLineSlot
 	isStartCap bool
 	anchorLine int
+	singleLine bool
 }
 
 type selectionPopoverState struct {
 	anchor           ui.Element
 	openedThisFrame  bool
 	handleInteracted bool
+	lineInteracted   bool
 }
 
 type selectionDragCtx struct {
@@ -172,19 +175,39 @@ func resolveSelectionHandleSpecs(target *poemContextTarget, slots []poemLineSlot
 	if !okS || !okE {
 		return selectionHandleSpec{}, selectionHandleSpec{}, false
 	}
+	singleLine := target.lineStart == target.lineEnd
 	return selectionHandleSpec{
 		key:        "sel-handle-start",
 		dragKind:   selectionDragStart,
 		slot:       sSlot,
 		isStartCap: startCapIsTop,
 		anchorLine: startAnchor,
+		singleLine: singleLine,
 	}, selectionHandleSpec{
 		key:        "sel-handle-end",
 		dragKind:   selectionDragEnd,
 		slot:       eSlot,
 		isStartCap: endCapIsTop,
 		anchorLine: endAnchor,
+		singleLine: singleLine,
 	}, true
+}
+
+func selectionHandleAnchorRect(slot poemLineSlot, colBounds ui.Rect) (ui.Rect, bool) {
+	b := slot.textEl.LayoutBounds()
+	if b.W <= 0 || b.H <= 0 {
+		b = slot.el.LayoutBounds()
+	}
+	if b.W <= 0 || b.H <= 0 {
+		return ui.Rect{}, false
+	}
+	return relativeRect(b, colBounds), true
+}
+
+func selectionHandleCenterX(textRel ui.Rect, colWidth float32) float32 {
+	safeMargin := min(float32(52), colWidth*0.5)
+	cx := textRel.X + textRel.W*0.5
+	return max(safeMargin, min(cx, colWidth-safeMargin))
 }
 
 func (a *AppUI) renderSelectionHandles(c *ui.Context, pal theme.Palette, dctx selectionDragCtx) bool {
@@ -212,29 +235,31 @@ func (a *AppUI) renderSelectionHandles(c *ui.Context, pal theme.Palette, dctx se
 
 func (a *AppUI) renderSelectionHandle(c *ui.Context, pal theme.Palette, dctx selectionDragCtx, spec selectionHandleSpec) bool {
 	colBounds := dctx.stanzaCol.LayoutBounds()
-	rowBounds := spec.slot.el.LayoutBounds()
-	if rowBounds.W <= 0 || rowBounds.H <= 0 {
+	rel, ok := selectionHandleAnchorRect(spec.slot, colBounds)
+	if !ok {
 		return false
 	}
-	rel := relativeRect(rowBounds, colBounds)
 
-	const hitW = float32(36)
-	const capPad = float32(18)
-	const barW = float32(2.4)
+	const hitW = float32(96)
+	const barW = float32(30)
+	const barH = float32(2.4)
 	const dotR = float32(5.5)
 
-	hitH := max(float32(42), rel.H+capPad+6)
-	left := rel.X - hitW*0.5
-	top := rel.Y - capPad
-	if !spec.isStartCap {
-		left = rel.X + rel.W - hitW*0.5
-		top = rel.Y - 6
+	hitH := float32(34)
+	if spec.singleLine {
+		hitH = min(float32(28), max(float32(22), rel.H*0.82))
 	}
+	cx := selectionHandleCenterX(rel, colBounds.W)
+	left := max(float32(0), min(cx-hitW*0.5, colBounds.W-hitW))
+	edgeY := rel.Y
+	if !spec.isStartCap {
+		edgeY = rel.Y + rel.H
+	}
+	top := edgeY - hitH*0.5
 
 	accent := pal.Accent
 	ringColor := pal.ReaderPaper
-	lineH := rel.H
-	isStartCap := spec.isStartCap
+	dotOffsetX := cx - left
 
 	handleLabel := "选区终点手柄"
 	if spec.dragKind == selectionDragStart {
@@ -249,16 +274,11 @@ func (a *AppUI) renderSelectionHandle(c *ui.Context, pal theme.Palette, dctx sel
 		Height(hitH).
 		Cursor(ui.CursorPointer)
 	handle.Draw(func(p *ui.Painter, r ui.Rect) {
-		cx := r.X + r.W*0.5
-		barY := r.Y + capPad
-		dotY := barY - dotR
-		if !isStartCap {
-			barY = r.Y + 6
-			dotY = barY + lineH + dotR
-		}
-		p.Fill(ui.Rect{X: cx - barW*0.5, Y: barY, W: barW, H: lineH}, accent, barW*0.5)
-		p.Fill(ui.Rect{X: cx - dotR - 1.5, Y: dotY - dotR - 1.5, W: (dotR + 1.5) * 2, H: (dotR + 1.5) * 2}, ringColor, dotR+1.5)
-		p.Fill(ui.Rect{X: cx - dotR, Y: dotY - dotR, W: dotR * 2, H: dotR * 2}, accent, dotR)
+		drawX := r.X + dotOffsetX
+		drawY := r.Y + r.H*0.5
+		p.Fill(ui.Rect{X: drawX - barW*0.5, Y: drawY - barH*0.5, W: barW, H: barH}, accent, barH*0.5)
+		p.Fill(ui.Rect{X: drawX - dotR - 1.5, Y: drawY - dotR - 1.5, W: (dotR + 1.5) * 2, H: (dotR + 1.5) * 2}, ringColor, dotR+1.5)
+		p.Fill(ui.Rect{X: drawX - dotR, Y: drawY - dotR, W: dotR * 2, H: dotR * 2}, accent, dotR)
 	})
 
 	_, _, dragged := handle.Dragged()
@@ -290,9 +310,9 @@ func (a *AppUI) applySelectionHandleDrag(c *ui.Context, dctx selectionDragCtx, h
 	if !ok {
 		return
 	}
-	bias := float32(-8)
+	bias := float32(-4)
 	if spec.isStartCap {
-		bias = 8
+		bias = 4
 	}
 	hitLine := hitTestPoemLine(dctx.slots, dctx.stanzaCol.LayoutBounds(), colY+bias)
 	if hitLine <= 0 {
@@ -329,7 +349,8 @@ func (a *AppUI) renderPoemContextPopover(c *ui.Context, pal theme.Palette, book 
 	ui.Overlay(c, func() {
 		popover := ui.Column(c.Key("poem-ctx-popover")).
 			AttachTo(state.anchor, ui.AnchorTop, ui.AnchorBottom).
-			Margin(16).
+			AttachEdgeMargin(12).
+			Margin(0, 0, 20, 0).
 			Padding(7, 8, 6, 8).
 			Gap(6).
 			Radius(12).
@@ -350,7 +371,7 @@ func (a *AppUI) renderPoemContextPopover(c *ui.Context, pal theme.Palette, book 
 			}
 		})
 
-		if !actionClicked && !state.openedThisFrame && !state.handleInteracted &&
+		if !actionClicked && !state.openedThisFrame && !state.handleInteracted && !state.lineInteracted &&
 			(popover.PressedOutside() || popover.OverlayShortcut(0, ui.KeyEscape)) {
 			a.poemCtxTarget = nil
 		}
@@ -399,6 +420,21 @@ func (a *AppUI) renderSelectionPopoverHeader(c *ui.Context, poem domain.Poem, ta
 		renderHeaderChip("poem-ctx-select", "勾选", func() {
 			a.enterLineSelectionMode(lineNums)
 		})
+		closeBtn := ui.Box(c.Key("poem-ctx-close")).
+			Label("关闭选区").
+			Width(22).
+			Height(22).
+			Center().
+			Radius(6).
+			Cursor(ui.CursorPointer)
+		theme.ApplyPressScale(closeBtn, 0.90)
+		closeBtn.Children(func() {
+			ui.Icon(c, components.IconClose).Width(12).Height(12).TextColor(colors.muted)
+		})
+		if closeBtn.Clicked() {
+			clicked = true
+			a.poemCtxTarget = nil
+		}
 	})
 	return clicked
 }

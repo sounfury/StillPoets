@@ -154,6 +154,17 @@ func TestReaderLongPressDragHandlesCrossStanzaFlow(t *testing.T) {
 			t.Fatalf("expected popover text %q to be visible, got texts=%v", label, tester.Texts())
 		}
 	}
+	// 1.5 验证起止手柄远离屏幕左右边缘（>= 70dp），彻底避免触发系统边缘返回手势
+	for _, hLabel := range []string{"选区起点手柄", "选区终点手柄"} {
+		hInfo, ok := tester.Access(hLabel)
+		if !ok {
+			t.Fatalf("expected handle %q in accessibility tree", hLabel)
+		}
+		hcx := hInfo.Bounds.X + hInfo.Bounds.W*0.5
+		if hcx < 70 || hcx > 390-70 {
+			t.Fatalf("handle %q center X=%.1f too close to screen edge (screenW=390)", hLabel, hcx)
+		}
+	}
 
 	// 2. 拖动终点水滴手柄跨越段落至第 3 行 -> 选区无缝扩至 1..3，松手后菜单自动回到 3 行状态
 	dragHandleToText(t, tester, "选区终点手柄", "第二段第一句灯火明")
@@ -261,7 +272,27 @@ func TestReaderLongPressDragHandlesCrossStanzaFlow(t *testing.T) {
 	appUI.showShareCardModal = false
 	tester.Frame()
 
-	// 7. 桌面右键兼容 + 点击气泡外关闭 + Esc 关闭
+	// 7. 点按未选中诗行文字即可一键扩选，点短诗行右侧纸面空白或关闭按钮可关闭选区
+	longPressText(t, tester, "第一段第一句秋风起")
+	if err := tester.Click("第二段第一句灯火明"); err != nil {
+		t.Fatalf("tap line 3 to extend selection: %v", err)
+	}
+	tester.Frame()
+	if appUI.poemCtxTarget == nil || appUI.poemCtxTarget.lineStart != 1 || appUI.poemCtxTarget.lineEnd != 3 {
+		t.Fatalf("expected tap-to-extend selection 1..3, got %+v", appUI.poemCtxTarget)
+	}
+	// 点短诗行右侧纸面空白 -> 取消选区
+	line1Rect, ok := tester.Find("第一段第一句秋风起")
+	if !ok {
+		t.Fatalf("line 1 not found")
+	}
+	tester.ClickAt(360, line1Rect.Y+line1Rect.H/2)
+	tester.Frame()
+	if appUI.poemCtxTarget != nil {
+		t.Fatalf("expected clicking paper whitespace to dismiss selection")
+	}
+
+	// 8. 桌面右键兼容 + 菜单关闭按钮 + 点击气泡外关闭 + Esc 关闭
 	rect, ok := tester.Find("第一段第一句秋风起")
 	if !ok {
 		t.Fatalf("line 1 not found")
@@ -270,6 +301,21 @@ func TestReaderLongPressDragHandlesCrossStanzaFlow(t *testing.T) {
 	tester.Frame()
 	if appUI.poemCtxTarget == nil {
 		t.Fatalf("expected right click to open popover")
+	}
+	closeInfo, ok := tester.Access("关闭选区")
+	if !ok {
+		t.Fatalf("expected 关闭选区 button in popover")
+	}
+	tester.ClickAt(closeInfo.Bounds.X+closeInfo.Bounds.W/2, closeInfo.Bounds.Y+closeInfo.Bounds.H/2)
+	tester.Frame()
+	if appUI.poemCtxTarget != nil {
+		t.Fatalf("expected 关闭选区 button to dismiss selection")
+	}
+
+	tester.RightClickAt(rect.X+rect.W/2, rect.Y+rect.H/2)
+	tester.Frame()
+	if appUI.poemCtxTarget == nil {
+		t.Fatalf("expected right click to reopen popover")
 	}
 	tester.ClickAt(20, 760)
 	tester.Frame()

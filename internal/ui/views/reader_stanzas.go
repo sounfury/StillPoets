@@ -102,8 +102,9 @@ func (a *AppUI) renderSelectionActionBar(c *ui.Context, pal theme.Palette, book 
 }
 
 type poemContextFrame struct {
-	opened bool
-	slots  []poemLineSlot
+	opened         bool
+	lineInteracted bool
+	slots          []poemLineSlot
 }
 
 type renderedStanza struct {
@@ -127,7 +128,7 @@ func (a *AppUI) renderPoemStanzas(c *ui.Context, pal theme.Palette, args poemSta
 
 	stanzaCol := ui.Column(c.Key("poem-stanzas-"+args.poem.ID)).
 		Gap(14).
-		Padding(18, 18, 18, 18).
+		Padding(18, 8, 18, 8).
 		FillWidth()
 	stanzaCol.Children(func() {
 		lineNum := 0
@@ -149,10 +150,15 @@ func (a *AppUI) renderPoemStanzas(c *ui.Context, pal theme.Palette, args poemSta
 		return
 	}
 	if anchorSlot, ok := findLineSlot(frame.slots, a.poemCtxTarget.lineStart); ok {
+		anchor := anchorSlot.textEl
+		if !anchor.Valid() {
+			anchor = anchorSlot.el
+		}
 		a.renderPoemContextPopover(c, pal, args.book, args.poem, selectionPopoverState{
-			anchor:           anchorSlot.el,
+			anchor:           anchor,
 			openedThisFrame:  frame.opened,
 			handleInteracted: handleInteracted,
+			lineInteracted:   frame.lineInteracted,
 		})
 	}
 }
@@ -166,12 +172,17 @@ func (a *AppUI) renderPoemStanza(c *ui.Context, pal theme.Palette, args poemStan
 	stanzaBox.Children(func() {
 		for i, line := range lines {
 			lineNum := stanza.start + i
-			isCtxLine := a.isContextLineSelected(args.isCurrent, args.poem.ID, lineNum)
-			row := a.renderPoemLine(c, pal, args, lineNum, line, isCtxLine)
+			item := poemLineItem{
+				lineNum:   lineNum,
+				line:      line,
+				isCtxLine: a.isContextLineSelected(args.isCurrent, args.poem.ID, lineNum),
+			}
+			row, textBox := a.renderPoemLine(c, pal, args, item, frame)
 			frame.slots = append(frame.slots, poemLineSlot{
 				lineNum:   lineNum,
 				stanzaIdx: stanza.index,
 				el:        row,
+				textEl:    textBox,
 			})
 			if a.canOpenPoemContext(args.isCurrent) && poemContextTriggered(row) {
 				lineTriggered = true
@@ -192,36 +203,81 @@ func poemContextTriggered(el ui.Element) bool {
 	return el.LongPressed() || el.RightClicked()
 }
 
-func (a *AppUI) renderPoemLine(c *ui.Context, pal theme.Palette, args poemStanzaRenderArgs, lineNum int, line string, isCtxLine bool) ui.Element {
-	isHighlighted := args.isCurrent && a.isLineHighlighted(lineNum)
-	isSelected := args.isCurrent && a.selectedLines[lineNum]
-	row := ui.Box(c.Key(fmt.Sprintf("ln-%d", lineNum))).
-		FillWidth().
-		Padding(3, 6).
-		Radius(4).
-		Border(1, ui.Transparent)
-	if isCtxLine {
-		row.Background(selectionHighlightFill(pal))
-	} else if isSelected {
-		row.Background(pal.HighlightBg).Border(1, pal.Accent)
-	} else if isHighlighted {
-		row.Background(pal.HighlightBg)
+type poemLineItem struct {
+	lineNum   int
+	line      string
+	isCtxLine bool
+}
+
+func (a *AppUI) hasActivePoemContext(args poemStanzaRenderArgs) bool {
+	return args.isCurrent && !a.selectingLines && a.poemCtxTarget != nil && a.poemCtxTarget.poemID == args.poem.ID
+}
+
+func (a *AppUI) applyPoemLineBoxStyle(textBox ui.Element, pal theme.Palette, args poemStanzaRenderArgs, item poemLineItem, hasCtxSelection bool) {
+	switch {
+	case item.isCtxLine:
+		textBox.Background(selectionHighlightFill(pal))
+	case args.isCurrent && a.selectedLines[item.lineNum]:
+		textBox.Background(pal.HighlightBg).Border(1, pal.Accent)
+	case args.isCurrent && a.isLineHighlighted(item.lineNum):
+		textBox.Background(pal.HighlightBg)
 	}
+	if hasCtxSelection && !item.isCtxLine {
+		textBox.Cursor(ui.CursorPointer)
+	}
+}
+
+func (a *AppUI) renderPoemLine(c *ui.Context, pal theme.Palette, args poemStanzaRenderArgs, item poemLineItem, frame *poemContextFrame) (ui.Element, ui.Element) {
+	hasCtxSelection := a.hasActivePoemContext(args)
+
+	row := ui.Row(c.Key(fmt.Sprintf("ln-%d", item.lineNum))).
+		FillWidth().
+		AlignItems(ui.Start)
 	if args.isCurrent && a.selectingLines {
 		row.Cursor(ui.CursorPointer)
 	}
+
+	var textBox ui.Element
 	row.Children(func() {
-		ui.Text(c, line).
-			Font(args.poetryFont).
-			FontSize(args.fontSize).
-			FontWeight(args.fontWeight).
-			LineHeight(args.lineHeight).
-			TextColor(pal.TextPrimary)
+		textBox = ui.Box(c.Key(fmt.Sprintf("ln-txt-%d", item.lineNum))).
+			Shrink(1).
+			Padding(3, 8).
+			Radius(5).
+			Border(1, ui.Transparent)
+		a.applyPoemLineBoxStyle(textBox, pal, args, item, hasCtxSelection)
+		textBox.Children(func() {
+			ui.Text(c, item.line).
+				Font(args.poetryFont).
+				FontSize(args.fontSize).
+				FontWeight(args.fontWeight).
+				LineHeight(args.lineHeight).
+				TextColor(pal.TextPrimary)
+		})
 	})
-	if args.isCurrent && a.selectingLines && row.Clicked() {
-		a.toggleSelectedLine(lineNum)
+
+	if hasCtxSelection {
+		a.handlePoemLineSelectionTap(c, args.poem, item, textBox, frame)
 	}
-	return row
+	if args.isCurrent && a.selectingLines && row.Clicked() {
+		a.toggleSelectedLine(item.lineNum)
+	}
+	return row, textBox
+}
+
+func (a *AppUI) handlePoemLineSelectionTap(c *ui.Context, poem domain.Poem, item poemLineItem, textBox ui.Element, frame *poemContextFrame) {
+	if a.poemCtxTarget == nil {
+		return
+	}
+	if textBox.Pressed() || textBox.PressedInside() {
+		frame.lineInteracted = true
+	}
+	if !item.isCtxLine && textBox.Clicked() {
+		frame.lineInteracted = true
+		a.poemCtxTarget.lineStart = min(a.poemCtxTarget.lineStart, item.lineNum)
+		a.poemCtxTarget.lineEnd = max(a.poemCtxTarget.lineEnd, item.lineNum)
+		a.poemCtxTarget.stanzaIdx, _, _ = stanzaRangeForLine(poem, a.poemCtxTarget.lineStart)
+		c.AnimationFrame()
+	}
 }
 
 func (a *AppUI) isContextLineSelected(isCurrent bool, poemID string, lineNum int) bool {

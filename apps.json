@@ -22,17 +22,25 @@
       "type": "0",
       "lock": "0",
       "isLanZouCloud": "0",
-      "version": "0.1.11",
-      "versionDate": "2026-11-28T15:27:39Z",
-      "versionDescription": "• 读书级长按跨行/跨段选区（带起止圆点竖杆手柄）：长按任意诗行（桌面端兼容右键）\n即可高亮选中并显示首尾拖拽手柄，拖动手柄可跨行、跨诗节丝滑扩选或反向翻转，\n选区底色即时跟手无延迟。\n• 全功能悬浮操作菜单：顶栏实时显示已选行数，内置一键 选本节 / 全选 / 勾选\n（保留非连续多选模式），主操作区一步直达 复制 / 留散页 / 设为金句 / 分享。\n• 开源协议确立与文档同步：正式采用 GPL-3.0 开源协议（新增根目录 LICENSE\n并同步油猴脚本 @license），全面更新 README.md 与 AGENTS.md 开发指南。",
-      "downloadURL": "https://github.com/sounfury/StillPoets/releases/download/v0.1.11/StillPoets-0.1.11-ios-arm64-unsigned.ipa",
-      "size": 9999995,
+      "version": "0.1.12",
+      "versionDate": "2026-11-28T16:13:47Z",
+      "versionDescription": "• 选区拉手防边缘误触优化：诗行高亮改为紧贴实际诗句宽度，起止手柄重构为首行顶边与\n末行底边的居中 ──●── 宽热区拉手（96×28~34dp，强制远离屏幕左右边缘 ≥ 80dp），\n彻底避免触发手机系统侧滑返回手势。\n• 点选扩选与菜单避让打磨：选区激活后支持直接轻点其他诗句一键扩选，按偏已选文字不误关；\n悬浮菜单上方净空 20dp 彻底避开上手柄，并新增菜单右上 × 关闭按钮。",
+      "downloadURL": "https://github.com/sounfury/StillPoets/releases/download/v0.1.12/StillPoets-0.1.12-ios-arm64-unsigned.ipa",
+      "size": 10001535,
       "screenshotURLs": [
         "https://raw.githubusercontent.com/sounfury/StillPoets/main/docs/prototypes/stillpoets-v3-shelf-fragments.png",
         "https://raw.githubusercontent.com/sounfury/StillPoets/main/docs/prototypes/stillpoets-v3-editorial.png",
         "https://raw.githubusercontent.com/sounfury/StillPoets/main/docs/prototypes/stillpoets-v3-settings.png"
       ],
       "versions": [
+        {
+          "version": "0.1.12",
+          "date": "2026-11-28T16:13:47Z",
+          "localizedDescription": "• 选区拉手防边缘误触优化：诗行高亮改为紧贴实际诗句宽度，起止手柄重构为首行顶边与\n末行底边的居中 ──●── 宽热区拉手（96×28~34dp，强制远离屏幕左右边缘 ≥ 80dp），\n彻底避免触发手机系统侧滑返回手势。\n• 点选扩选与菜单避让打磨：选区激活后支持直接轻点其他诗句一键扩选，按偏已选文字不误关；\n悬浮菜单上方净空 20dp 彻底避开上手柄，并新增菜单右上 × 关闭按钮。",
+          "downloadURL": "https://github.com/sounfury/StillPoets/releases/download/v0.1.12/StillPoets-0.1.12-ios-arm64-unsigned.ipa",
+          "size": 10001535,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "0.1.11",
           "date": "2026-11-28T15:27:39Z",

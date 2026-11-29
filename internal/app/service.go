@@ -71,6 +71,7 @@ type WebDAVProfile struct {
 	Username     string `json:"username"`
 	AppFolder    string `json:"appFolder"`
 	AtomicUpload bool   `json:"atomicUpload"`
+	SyncFonts    bool   `json:"syncFonts,omitempty"`
 }
 
 // WebDAVConfigInput 供配置表单提交连接参数（含一次性内存密码）。
@@ -80,7 +81,14 @@ type WebDAVConfigInput struct {
 	Password     string
 	AppFolder    string
 	AtomicUpload bool
+	SyncFonts    bool
 	Enabled      bool
+}
+
+// SyncOptions 控制一次同步调用的推拉行为与界面反馈方式。
+type SyncOptions struct {
+	ForcePush   bool
+	Interactive bool // true 仅用于用户主动触发（首页下拉刷新 / 设置页立即同步），展示云同步轻胶囊
 }
 
 // SyncToastPhase 表示瞬态云同步提示胶囊的状态阶段。
@@ -96,8 +104,9 @@ const (
 
 // SyncToastState 传递给 UI 渲染瞬态同步轻胶囊。
 type SyncToastState struct {
-	Phase   SyncToastPhase
-	Message string
+	Phase       SyncToastPhase
+	Message     string
+	Interactive bool // 仅用户主动触发同步时为 true，平时自动/防抖同步不弹出提示胶囊
 }
 
 // TodayReread 描述书架首页「今日重读」卡片内容。
@@ -131,13 +140,27 @@ type LocalFont struct {
 	Size     int64
 }
 
-// SyncOverview 聚合「我的」页面展示的同步元状态与远端设备列表。
+// FontItem 描述字体管理页展示的自定义字体（统一承载本地已下载字体与云端未下载字体）。
+type FontItem struct {
+	Family      string
+	Filename    string
+	Path        string // 仅本地已下载时非空
+	Size        int64
+	Hash        string // 云端字体内容 SHA-256
+	Downloaded  bool   // 本地私有字体目录中已存在该文件
+	CloudSynced bool   // 已纳入 WebDAV 自定义字体同步清单
+}
+
+// SyncOverview 聚合「我的」页面展示的同步元状态、最近同步异常与远端设备列表。
 type SyncOverview struct {
 	Configured    bool
+	SyncFonts     bool
 	InstallID     string
 	LocalRev      uint64
 	Dirty         bool
 	LastSyncAt    int64
+	LastSyncError string
+	LastSyncErrAt int64
 	PendingCount  int
 	PendingError  string
 	RemoteDevices []string
@@ -165,6 +188,8 @@ type Service struct {
 	workspaceEpoch     uint64
 	webdavClient       *webdav.Client // 仅用于当前 workspaceEpoch，由 mu 保护
 	remoteDevices      []string
+	lastSyncError      string
+	lastSyncErrAt      int64
 	debounceDelay      time.Duration
 	debounceTimer      *time.Timer
 	debounceGen        uint64
@@ -325,6 +350,7 @@ func (s *Service) ImportFont(srcPath string) (LocalFont, []byte, error) {
 		return LocalFont{}, nil, err
 	}
 	s.LogEvent("font", "imported font family=%s file=%s sizeBytes=%d", family, base, len(raw))
+	s.onLocalFontImported(base)
 	return LocalFont{Family: family, Filename: base, Path: dst, Size: int64(len(raw))}, raw, nil
 }
 
@@ -366,35 +392,41 @@ func (s *Service) ListLocalFonts() []LocalFont {
 // DeleteFont 删除本地私有字体目录中的指定自定义字体；若当前正启用该字体则自动回退到系统默认字体。
 func (s *Service) DeleteFont(ctx context.Context, filename string) error {
 	name := strings.TrimSpace(filename)
-	if name == "" || filepath.Base(name) != name || strings.ContainsAny(name, `/\`) {
+	if !domain.IsValidFontFilename(name) {
 		return errors.New("app: invalid font filename")
-	}
-	ext := strings.ToLower(filepath.Ext(name))
-	if ext != ".ttf" && ext != ".otf" {
-		return fmt.Errorf("app: unsupported font extension %q", ext)
 	}
 	target := filepath.Join(s.dataDir, "fonts", name)
 	if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("app: remove font: %w", err)
 	}
 	s.LogEvent("font", "deleted font file=%s", name)
+	if s.IsFontSyncEnabled() {
+		if markErr := s.store.MarkSyncedFontInactive(ctx, name); markErr != nil {
+			s.LogEvent("font", "mark synced font inactive failed file=%s: %v", name, markErr)
+		} else {
+			s.scheduleDebouncedSync()
+		}
+	}
+	return s.fallbackDeletedFontSettings(ctx, name)
+}
 
+func (s *Service) fallbackDeletedFontSettings(ctx context.Context, name string) error {
 	deletedFamily := strings.TrimSuffix(name, filepath.Ext(name))
 	st, err := s.store.LoadSettings(ctx)
-	if err == nil && (st.FontFamily == deletedFamily || st.WidgetTheme.FontFile == name || st.WidgetTheme.FontFamily == deletedFamily) {
-		_, err = s.UpdateSettings(ctx, func(cur *domain.Settings) {
-			if cur.FontFamily == deletedFamily {
-				cur.FontFamily = ""
-			}
-			if cur.WidgetTheme.FontFile == name || cur.WidgetTheme.FontFamily == deletedFamily {
-				cur.WidgetTheme.FontFile = ""
-				cur.WidgetTheme.FontFamily = cur.FontFamily
-			}
-		})
-		return err
+	if err != nil || (st.FontFamily != deletedFamily && st.WidgetTheme.FontFile != name && st.WidgetTheme.FontFamily != deletedFamily) {
+		s.notifyDataChanged()
+		return nil
 	}
-	s.notifyDataChanged()
-	return nil
+	_, err = s.UpdateSettings(ctx, func(cur *domain.Settings) {
+		if cur.FontFamily == deletedFamily {
+			cur.FontFamily = ""
+		}
+		if cur.WidgetTheme.FontFile == name || cur.WidgetTheme.FontFamily == deletedFamily {
+			cur.WidgetTheme.FontFile = ""
+			cur.WidgetTheme.FontFamily = cur.FontFamily
+		}
+	})
+	return err
 }
 
 // CacheSizeBytes 统计本地离线缓存目录（raw / spbook / covers）的磁盘占用总字节数。

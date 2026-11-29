@@ -335,6 +335,32 @@ func (p ReadingProgress) ReadPoemCount() int {
 	return len(p.ReadPoemIDs)
 }
 
+// SyncedFont 描述跨端同步的自定义字体元数据清单。
+// 仅同步字体文件本身（按需点击下载），绝不自动更改其他设备的当前阅读字体设置。
+type SyncedFont struct {
+	Filename   string  `json:"filename"`
+	Family     string  `json:"family"`
+	Hash       string  `json:"hash"`
+	Size       int64   `json:"size"`
+	ContentVer Version `json:"contentVer"`
+	Active     bool    `json:"active"`
+	ActiveVer  Version `json:"activeVer"`
+	CreatedAt  int64   `json:"createdAt"`
+}
+
+// IsValidFontFilename 校验自定义字体文件名安全且为 .ttf / .otf 格式。
+func IsValidFontFilename(name string) bool {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" || trimmed != name || filepath.Base(trimmed) != trimmed {
+		return false
+	}
+	if strings.ContainsAny(trimmed, "/\\\x00") || trimmed == "." || trimmed == ".." {
+		return false
+	}
+	ext := strings.ToLower(filepath.Ext(trimmed))
+	return ext == ".ttf" || ext == ".otf"
+}
+
 // ReadingEvent 表示按“某诗集的某首诗”记录的有效读诗事件（V1.1 统计热力图/时段占比/作者云使用）。
 type ReadingEvent struct {
 	ID        string `json:"id"`

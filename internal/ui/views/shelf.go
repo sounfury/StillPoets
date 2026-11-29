@@ -123,7 +123,11 @@ func (a *AppUI) renderTabletShelfWorkspace(c *ui.Context, pal theme.Palette) {
 						func() {
 							ui.Column(c.Key("tablet-books-col")).Fill().Children(func() {
 								a.renderShelfHeaderAndTabs(c, pal)
-								ui.Scroll(c.Key("tablet-books-scroll")).Grow(1).FillWidth().Children(func() {
+								scroll := ui.Scroll(c.Key("tablet-books-scroll")).Grow(1).FillWidth()
+								if !a.shelfOrganizing {
+									a.attachShelfPullToRefresh(scroll, &a.tabletBooksRefresh)
+								}
+								scroll.Children(func() {
 									a.renderBooksSubTab(c, pal, true)
 								})
 								a.renderShelfOrganizeBar(c, pal, true)
@@ -141,13 +145,43 @@ func (a *AppUI) renderTabletShelfWorkspace(c *ui.Context, pal theme.Palette) {
 				Children(func() {
 					ui.Column(c.Key("tablet-quotes-col")).Fill().Children(func() {
 						a.renderShelfHeaderAndTabs(c, pal)
-						ui.Scroll(c.Key("tablet-quotes-scroll")).TrackScroll(&a.tabletQuotesScroll).Grow(1).FillWidth().Children(func() {
+						scroll := ui.Scroll(c.Key("tablet-quotes-scroll")).TrackScroll(&a.tabletQuotesScroll).Grow(1).FillWidth()
+						a.attachShelfPullToRefresh(scroll, &a.tabletQuotesRefresh)
+						scroll.Children(func() {
 							a.renderQuotesSubTab(c, pal, true)
 						})
 					})
 				})
 		})
 	})
+}
+
+func (a *AppUI) attachShelfPullToRefresh(scroll ui.Element, state *ui.RefreshState) {
+	if scroll.PullToRefresh(state) {
+		a.triggerShelfPullSync(state)
+	}
+}
+
+func (a *AppUI) triggerShelfPullSync(state *ui.RefreshState) {
+	if !a.svc.LoadWebDAVProfile().Enabled {
+		go func() {
+			a.reloadSync(nil)
+			a.dispatchUI(func() {
+				state.Refreshing = false
+			})
+			a.showTransientToast("未配置云同步，已刷新本地数据")
+		}()
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		_, _ = a.svc.SyncInteractive(ctx, false)
+		a.reloadSync(nil)
+		a.dispatchUI(func() {
+			state.Refreshing = false
+		})
+	}()
 }
 
 func (a *AppUI) renderShelfHeaderAndTabs(c *ui.Context, pal theme.Palette) {
@@ -192,7 +226,11 @@ func (a *AppUI) renderShelfPane(c *ui.Context, pal theme.Palette, isTablet bool)
 					Width(width).
 					Children(func() {
 						ui.Column(c.Key("phone-books-col")).Fill().Children(func() {
-							ui.Scroll(c.Key("shelf-books-scroll")).Grow(1).FillWidth().Children(func() {
+							scroll := ui.Scroll(c.Key("shelf-books-scroll")).Grow(1).FillWidth()
+							if !a.shelfOrganizing {
+								a.attachShelfPullToRefresh(scroll, &a.shelfBooksRefresh)
+							}
+							scroll.Children(func() {
 								a.renderBooksSubTab(c, pal, isTablet)
 							})
 							a.renderShelfOrganizeBar(c, pal, isTablet)
@@ -205,7 +243,9 @@ func (a *AppUI) renderShelfPane(c *ui.Context, pal theme.Palette, isTablet bool)
 					Left(width).Top(0).Bottom(0).
 					Width(width).
 					Children(func() {
-						ui.Scroll(c.Key("shelf-quotes-scroll")).TrackScroll(&a.phoneQuotesScroll).Fill().Children(func() {
+						scroll := ui.Scroll(c.Key("shelf-quotes-scroll")).TrackScroll(&a.phoneQuotesScroll).Fill()
+						a.attachShelfPullToRefresh(scroll, &a.shelfQuotesRefresh)
+						scroll.Children(func() {
 							a.renderQuotesSubTab(c, pal, isTablet)
 						})
 					})

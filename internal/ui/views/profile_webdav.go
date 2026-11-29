@@ -64,6 +64,7 @@ func (a *AppUI) verifyAndSaveWebDAV() {
 		Password:     a.davPass,
 		AppFolder:    strings.TrimSpace(a.davFolder),
 		AtomicUpload: a.davAtomic,
+		SyncFonts:    a.davSyncFonts,
 		Enabled:      true,
 	}
 	a.mu.Lock()
@@ -83,6 +84,22 @@ func (a *AppUI) verifyAndSaveWebDAV() {
 	}()
 }
 
+func (a *AppUI) toggleSyncFonts(enabled bool) {
+	a.davSyncFonts = enabled
+	go func() {
+		if err := a.svc.SetSyncFontsEnabled(enabled); err != nil {
+			a.showTransientToast("保存字体同步设置失败：" + err.Error())
+			return
+		}
+		a.reloadSync(nil)
+		if enabled {
+			a.showTransientToast("已开启自定义字体同步（不自动应用，按需点击下载）")
+		} else {
+			a.showTransientToast("已关闭自定义字体同步")
+		}
+	}()
+}
+
 func (a *AppUI) triggerManualSync() {
 	if busy, _ := a.syncActivityState(); busy {
 		return
@@ -95,7 +112,7 @@ func (a *AppUI) triggerManualSync() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
-		res, err := a.svc.SyncNow(ctx, false)
+		res, err := a.svc.SyncInteractive(ctx, false)
 		msg := ""
 		if err != nil {
 			msg = "同步失败：" + err.Error()
@@ -267,6 +284,16 @@ func (a *AppUI) renderWebDAVForm(c *ui.Context, pal theme.Palette, configured bo
 				mobile.Switch(c.Key("dav-atomic-sw"), &a.davAtomic)
 			})
 
+			ui.Row(c.Key("dav-sync-fonts-row")).FillWidth().AlignItems(ui.Center).Padding(4, 0).Gap(12).Children(func() {
+				ui.Column(c).Grow(1).Gap(2).Children(func() {
+					ui.Text(c, "同步导入的字体").FontSize(13).TextColor(pal.TextPrimary)
+					ui.Text(c, "仅同步字体本身，不自动应用到诗歌；其他设备默认不下载，需在字体页点击后按需下载").FontSize(11).LineHeight(1.45).TextColor(pal.TextMuted)
+				})
+				if mobile.Switch(c.Key("dav-sync-fonts-sw"), &a.davSyncFonts).Changed() {
+					a.toggleSyncFonts(a.davSyncFonts)
+				}
+			})
+
 			a.renderWebDAVFormActions(c, pal, configured, busy, syncing)
 
 			if syncing {
@@ -307,7 +334,15 @@ func renderWebDAVMetadata(c *ui.Context, pal theme.Palette, ov app.SyncOverview)
 				Font(theme.FontMono).FontSize(11).TextColor(pal.TextMuted)
 			ui.Textf(c, "上次同步：%s · 待上传诗集：%d 本", lastSync, ov.PendingCount).
 				FontSize(12).TextColor(pal.TextSecondary)
-			if ov.PendingError != "" {
+			if ov.LastSyncError != "" {
+				errLabel := "最近同步异常"
+				if ov.LastSyncErrAt > 0 {
+					errLabel += "（" + time.UnixMilli(ov.LastSyncErrAt).Local().Format("01-02 15:04") + "）"
+				}
+				ui.Textf(c, "%s：%s", errLabel, ov.LastSyncError).
+					FontSize(11).LineHeight(1.45).TextColor(pal.Accent).MaxLines(3)
+			}
+			if ov.PendingError != "" && ov.PendingError != ov.LastSyncError {
 				ui.Textf(c, "最近上传异常：%s", ov.PendingError).
 					FontSize(11).LineHeight(1.45).TextColor(pal.Accent).MaxLines(3)
 			}
@@ -417,7 +452,7 @@ func (a *AppUI) renderWebDAVDisconnect(c *ui.Context, pal theme.Palette, configu
 
 func (a *AppUI) runFirstWebDAVSync() (msg string) {
 	syncCtx, syncCancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	syncRes, syncErr := a.svc.SyncNow(syncCtx, true)
+	syncRes, syncErr := a.svc.SyncInteractive(syncCtx, true)
 	syncCancel()
 	if syncErr != nil {
 		msg = "配置已保存，但首次同步失败：" + syncErr.Error()

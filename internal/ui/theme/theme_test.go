@@ -102,4 +102,37 @@ func TestPaperGrainAndPoetryTypography(t *testing.T) {
 	if got := PoetryFont("LXGW WenKai"); got != "LXGW WenKai, "+FontSerif {
 		t.Fatalf("PoetryFont custom = %q", got)
 	}
+	for _, bad := range []string{"Hiragino Mincho ProN", "STSong", "STKaiti"} {
+		if containsFont(FontSerif, bad) || containsFont(FontNote, bad) {
+			t.Fatalf("default font stack should not include %q (causes uneven CJK glyph weights)", bad)
+		}
+	}
+}
+
+func containsFont(stack, target string) bool {
+	for _, part := range splitComma(stack) {
+		if part == target {
+			return true
+		}
+	}
+	return false
+}
+
+func splitComma(s string) []string {
+	var out []string
+	start := 0
+	for i := 0; i <= len(s); i++ {
+		if i == len(s) || s[i] == ',' {
+			seg := s[start:i]
+			for len(seg) > 0 && seg[0] == ' ' {
+				seg = seg[1:]
+			}
+			for len(seg) > 0 && seg[len(seg)-1] == ' ' {
+				seg = seg[:len(seg)-1]
+			}
+			out = append(out, seg)
+			start = i + 1
+		}
+	}
+	return out
 }

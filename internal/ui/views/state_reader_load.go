@@ -217,7 +217,7 @@ func (a *AppUI) refreshFinishedBookDetail(books []storage.FinishedBookItem) {
 type localRefresh struct {
 	syncOverview   app.SyncOverview
 	syncErr        error
-	fonts          []app.LocalFont
+	fonts          []app.FontItem
 	cacheSize      int64
 	diagSize       int64
 	widgetTimeline domain.WidgetTimeline
@@ -228,7 +228,7 @@ type localRefresh struct {
 
 func (a *AppUI) loadLocalRefresh(ctx context.Context) (s localRefresh) {
 	s.syncOverview, s.syncErr = a.svc.GetSyncOverview(ctx)
-	s.fonts = a.svc.ListLocalFonts()
+	s.fonts = a.svc.ListAvailableFonts(ctx)
 	s.cacheSize = a.svc.CacheSizeBytes()
 	s.diagSize = a.svc.DiagnosticLogSizeBytes()
 	s.widgetTimeline, s.widgetErr = a.svc.ReadWidgetTimeline()
@@ -241,7 +241,7 @@ func (a *AppUI) applyLocalRefresh(s localRefresh) {
 	if s.syncErr == nil {
 		a.syncOverview = s.syncOverview
 	}
-	a.localFonts = s.fonts
+	a.availableFonts = s.fonts
 	a.cacheSizeBytes = s.cacheSize
 	a.diagLogSizeBytes = s.diagSize
 	a.activeWidgetCount = s.activeWidgets

@@ -28,6 +28,7 @@ const (
 	StateDir           = "state"
 	BooksDir           = "books"
 	InboxDir           = "inbox"
+	FontsDir           = "fonts"
 	LegacyManifestPath = "manifest.json"
 
 	ContentTypeGzip = "application/gzip"
@@ -37,14 +38,15 @@ const (
 	MaxSnapshotRawBytes        int64 = 64 << 20  // 64 MiB
 	MaxSPBookCompressedBytes   int64 = 32 << 20  // 32 MiB
 	MaxSPBookRawBytes          int64 = 128 << 20 // 128 MiB
+	MaxFontBytes               int64 = 64 << 20  // 64 MiB
 
 	// KeepSnapshotGenerations 每台设备在远端 state/ 目录至少保留最近 2 份已验证快照，
 	// 即使新代次直传截断损坏，也能自动回退上一代有效快照。
 	KeepSnapshotGenerations = 2
 )
 
-// SnapshotData 明确限定跨端同步的元数据载荷，严格排除本机设置、字体与缓存状态。
-// ReadingEvents 采用可选字段（omitempty）保持与旧版 v2 快照的向前/向后兼容。
+// SnapshotData 明确限定跨端同步的元数据载荷，严格排除本机外观设置与正文缓存状态。
+// ReadingEvents 与 Fonts 采用可选字段（omitempty）保持与旧版 v2 快照的向前/向后兼容。
 type SnapshotData struct {
 	Groups        []domain.BookGroup       `json:"groups,omitempty"`
 	Books         []domain.Book            `json:"books,omitempty"`
@@ -52,6 +54,7 @@ type SnapshotData struct {
 	Quotes        []domain.Quote           `json:"quotes,omitempty"`
 	Progress      []domain.ReadingProgress `json:"progress,omitempty"`
 	ReadingEvents []domain.ReadingEvent    `json:"readingEvents,omitempty"`
+	Fonts         []domain.SyncedFont      `json:"fonts,omitempty"`
 }
 
 // DeviceSnapshot 是单台设备发布到 state/device_<installId>_<rev>.json.gz 的完整元数据快照。

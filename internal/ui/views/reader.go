@@ -17,6 +17,7 @@ func (a *AppUI) clearPoemSelectionState() {
 	a.selectingLines = false
 	a.selectedLines = map[int]bool{}
 	a.poemCtxTarget = nil
+	a.showNoteModal = false
 }
 
 func (a *AppUI) renderReaderPane(c *ui.Context, pal theme.Palette, isTablet bool) {
@@ -375,6 +376,80 @@ func renderReaderPillButton(c *ui.Context, pal theme.Palette, key, label string,
 	}
 }
 
+func (a *AppUI) renderPoemTitleBlock(c *ui.Context, pal theme.Palette, args poemStanzaRenderArgs, noteFont string) {
+	poem := args.poem
+	ui.Column(c).Gap(6).Padding(0, 8).Children(func() {
+		ui.Text(c, poem.Title).Font(args.poetryFont).FontSize(args.fontSize + 9).Bold().LetterSpacing(0.4).TextColor(pal.TextPrimary)
+		if poem.Subtitle != "" {
+			ui.Text(c, poem.Subtitle).Font(noteFont).FontSize(args.fontSize - 3).Italic().TextColor(pal.TextSecondary)
+		}
+		author := poem.Author
+		if author == "" {
+			author = args.book.Author
+		}
+		if author != "" || len(poem.Notes) > 0 {
+			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+				if author != "" {
+					ui.Text(c, author).Font(noteFont).FontSize(args.fontSize - 3).TextColor(pal.TextMuted)
+				}
+				if args.isCurrent && len(poem.Notes) > 0 {
+					notePill := ui.Box(c.Key("poem-meta-notes")).
+						Padding(2, 8).
+						Radius(999).
+						Background(pal.HighlightBg).
+						Border(1, pal.Border).
+						Cursor(ui.CursorPointer)
+					theme.ApplyPressScale(notePill, 0.94)
+					notePill.Children(func() {
+						ui.Textf(c, "批注 · %d", len(poem.Notes)).
+							Font(theme.FontSans).FontSize(11).FontWeight(500).TextColor(pal.Accent)
+					})
+					if notePill.Clicked() {
+						a.openPoemNoteModal(poem, 0)
+					}
+				}
+			})
+		}
+		if !poem.IsPoem() {
+			ui.Text(c, "附文 · 不计入完读与小组件池").Font(theme.FontSans).FontSize(11).TextColor(pal.TextMuted)
+		}
+	})
+}
+
+func (a *AppUI) renderPoemBottomNotes(c *ui.Context, pal theme.Palette, poem domain.Poem, isCurrent bool) {
+	if len(poem.Notes) == 0 {
+		return
+	}
+	ui.Column(c.Key("poem-notes")).
+		FillWidth().
+		Padding(18, 8, 0, 8).
+		Gap(8).
+		BorderColor(pal.Border).
+		BorderWidth(1, 0, 0, 0).
+		Children(func() {
+			for ni, note := range poem.Notes {
+				label := strings.TrimSpace(note.Label)
+				if label == "" {
+					label = fmt.Sprintf("%d", ni+1)
+				}
+				noteRow := ui.Row(c.Key(fmt.Sprintf("note-%d", ni))).
+					FillWidth().
+					Padding(4, 6).
+					Gap(8).
+					Radius(6).
+					AlignItems(ui.Start).
+					Cursor(ui.CursorPointer)
+				noteRow.Children(func() {
+					ui.Text(c, label).Font(theme.FontMono).FontSize(11).Bold().TextColor(pal.Accent)
+					ui.Text(c, note.Body).Font(theme.FontSans).FontSize(13).LineHeight(1.65).TextColor(pal.TextSecondary).Grow(1)
+				})
+				if isCurrent && noteRow.Clicked() {
+					a.openPoemNoteModal(poem, ni)
+				}
+			}
+		})
+}
+
 func (a *AppUI) renderPoemContent(c *ui.Context, pal theme.Palette, book domain.Book, poem domain.Poem, isCurrent bool) {
 	fontSize := a.settings.FontSize
 	if fontSize < 14 {
@@ -390,48 +465,46 @@ func (a *AppUI) renderPoemContent(c *ui.Context, pal theme.Palette, book domain.
 	if strings.TrimSpace(a.settings.FontFamily) != "" {
 		noteFont = poetryFont
 	}
+	args := poemStanzaRenderArgs{
+		book:       book,
+		poem:       poem,
+		isCurrent:  isCurrent,
+		poetryFont: poetryFont,
+		fontSize:   fontSize,
+		fontWeight: fontWeight,
+		lineHeight: lineHeight,
+	}
 
 	ui.Column(c.Key("poem-column")).
 		FillWidth().
 		MaxWidth(layout.ReadingMaxWidthDIP).
 		Gap(16).
 		Children(func() {
-			// 诗题 + 副题 + 作者（水平留白与诗体区 8px 对齐）
-			ui.Column(c).Gap(6).Padding(0, 8).Children(func() {
-				ui.Text(c, poem.Title).Font(poetryFont).FontSize(fontSize + 9).Bold().LetterSpacing(0.4).TextColor(pal.TextPrimary)
-				if poem.Subtitle != "" {
-					ui.Text(c, poem.Subtitle).Font(noteFont).FontSize(fontSize - 3).Italic().TextColor(pal.TextSecondary)
-				}
-				author := poem.Author
-				if author == "" {
-					author = book.Author
-				}
-				if author != "" {
-					ui.Text(c, author).Font(noteFont).FontSize(fontSize - 3).TextColor(pal.TextMuted)
-				}
-				if !poem.IsPoem() {
-					ui.Text(c, "附文 · 不计入完读与小组件池").Font(theme.FontSans).FontSize(11).TextColor(pal.TextMuted)
-				}
-			})
+			a.renderPoemTitleBlock(c, pal, args, noteFont)
 
 			// 题记（Epigraph）
 			if strings.TrimSpace(poem.Epigraph) != "" {
 				ui.Row(c).FillWidth().Gap(10).Padding(4, 8).Children(func() {
 					ui.Box(c).Width(2).FillHeight().Background(pal.Border)
-					ui.Text(c, poem.Epigraph).Font(noteFont).FontSize(fontSize - 3).Italic().LineHeight(lineHeight).TextColor(pal.TextSecondary).Grow(1)
+					ui.Box(c).Grow(1).Children(func() {
+						a.renderTextWithInlineNotes(c, pal, inlineNoteTextConfig{
+							keyPrefix:   "epigraph-" + poem.ID,
+							text:        poem.Epigraph,
+							poem:        poem,
+							font:        noteFont,
+							fontSize:    fontSize - 3,
+							fontWeight:  fontWeight,
+							lineHeight:  lineHeight,
+							textColor:   pal.TextSecondary,
+							italic:      true,
+							interactive: isCurrent && !a.selectingLines,
+						})
+					})
 				})
 			}
 
 			// 诗节与逐行渲染（支持长按呼出上下居中拉手跨行/跨段拖选、点按扩选与 Deeplink 高亮）
-			a.renderPoemStanzas(c, pal, poemStanzaRenderArgs{
-				book:       book,
-				poem:       poem,
-				isCurrent:  isCurrent,
-				poetryFont: poetryFont,
-				fontSize:   fontSize,
-				fontWeight: fontWeight,
-				lineHeight: lineHeight,
-			})
+			a.renderPoemStanzas(c, pal, args)
 
 			// 落款 / 写作时间地点（Colophon）
 			if strings.TrimSpace(poem.Colophon) != "" {
@@ -440,27 +513,8 @@ func (a *AppUI) renderPoemContent(c *ui.Context, pal theme.Palette, book domain.
 				})
 			}
 
-			// 诗末内联注释（与 stillpoets-v3-tablet.png 一致）
-			if len(poem.Notes) > 0 {
-				ui.Column(c.Key("poem-notes")).
-					FillWidth().
-					Padding(18, 8, 0, 8).
-					Gap(8).
-					BorderColor(pal.Border).
-					BorderWidth(1, 0, 0, 0).
-					Children(func() {
-						for ni, note := range poem.Notes {
-							label := strings.TrimSpace(note.Label)
-							if label == "" {
-								label = fmt.Sprintf("%d", ni+1)
-							}
-							ui.Row(c.Key(fmt.Sprintf("note-%d", ni))).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
-								ui.Text(c, label).Font(theme.FontMono).FontSize(11).Bold().TextColor(pal.TextMuted)
-								ui.Text(c, note.Body).Font(theme.FontSans).FontSize(13).LineHeight(1.65).TextColor(pal.TextSecondary).Grow(1)
-							})
-						}
-					})
-			}
+			// 诗末内联注释（点击同样可打开批注小窗）
+			a.renderPoemBottomNotes(c, pal, poem, isCurrent)
 		})
 }
 

@@ -38,6 +38,7 @@ func webDAVProfileFromInput(input WebDAVConfigInput) WebDAVProfile {
 		Username:     strings.TrimSpace(input.Username),
 		AppFolder:    folder,
 		AtomicUpload: input.AtomicUpload,
+		SyncFonts:    input.SyncFonts,
 	}
 }
 

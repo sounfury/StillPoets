@@ -142,7 +142,8 @@ type AppUI struct {
 	quoteFacets       storage.QuoteFacets
 	stats             storage.StatsOverview
 	syncOverview      app.SyncOverview
-	localFonts        []app.LocalFont
+	availableFonts    []app.FontItem
+	downloadingFonts  map[string]bool
 	widgetCount       int
 	activeWidgetCount int
 	widgetPreview     *domain.WidgetTimeline
@@ -179,8 +180,12 @@ type AppUI struct {
 	showTOCModal       bool
 	showTypoModal      bool
 	showQuoteDetail    bool
+	showNoteModal      bool
 	showChangelogModal bool
 	showUpdateModal    bool
+
+	activeNotePoem domain.Poem
+	activeNoteIdx  int
 
 	changelogMDOpts  *markdown.Options
 	changelogMDTheme theme.PresetID
@@ -214,6 +219,7 @@ type AppUI struct {
 	davPass           string
 	davFolder         string
 	davAtomic         bool
+	davSyncFonts      bool
 	davStatus         string
 	davBusy           bool
 	davRetiringID     string
@@ -251,8 +257,12 @@ type AppUI struct {
 	poemPager          horizontalPagerState
 	shelfPager         horizontalPagerState
 	shelfDragging      bool
-	phoneQuotesScroll  ui.ScrollState
-	tabletQuotesScroll ui.ScrollState
+	phoneQuotesScroll   ui.ScrollState
+	tabletQuotesScroll  ui.ScrollState
+	shelfBooksRefresh   ui.RefreshState
+	shelfQuotesRefresh  ui.RefreshState
+	tabletBooksRefresh  ui.RefreshState
+	tabletQuotesRefresh ui.RefreshState
 
 	// 排版滑块中间值（float64 适配 ui.Slider）
 	fontSizeSlider   float64
@@ -320,6 +330,7 @@ func NewAppUI(svc *app.Service, pickFile PickFileFunc, repaint func()) *AppUI {
 		activeFavorites:    map[string]domain.FavoritePoem{},
 		selectedLines:      map[int]bool{},
 		downloadingBooks:   map[string]bool{},
+		downloadingFonts:   map[string]bool{},
 		coverCache:         map[string]coverCacheEntry{},
 		coverFetching:      map[string]bool{},
 		davFolder:          webdav.DefaultAppFolder,
@@ -345,6 +356,7 @@ func NewAppUI(svc *app.Service, pickFile PickFileFunc, repaint func()) *AppUI {
 		a.davFolder = webdav.DefaultAppFolder
 	}
 	a.davAtomic = prof.AtomicUpload
+	a.davSyncFonts = prof.SyncFonts
 	a.davHasSecret = svc.HasWebDAVPassword()
 
 	svc.SetCallbacks(a.handleSyncToast, func() {
@@ -623,7 +635,12 @@ func (a *AppUI) handleSyncToast(st app.SyncToastState) {
 		a.syncStageMsg = ""
 	}
 	a.mu.Unlock()
-	a.setToastState(st, true)
+	// 平时自动/防抖同步静默执行，仅用户主动触发（首页下拉刷新 / 手动立即同步）时弹出底部云同步轻胶囊
+	if st.Interactive {
+		a.setToastState(st, true)
+		return
+	}
+	a.requestRepaint()
 }
 
 func (a *AppUI) showTransientToast(msg string) {

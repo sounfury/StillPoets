@@ -17,6 +17,7 @@ func MergeSnapshotData(a, b SnapshotData) SnapshotData {
 		Quotes:        MergeQuotes(a.Quotes, b.Quotes),
 		Progress:      MergeProgress(a.Progress, b.Progress),
 		ReadingEvents: MergeReadingEvents(a.ReadingEvents, b.ReadingEvents),
+		Fonts:         MergeFonts(a.Fonts, b.Fonts),
 	}
 }
 
@@ -37,6 +38,9 @@ func MaxCounterInData(base uint64, d SnapshotData) uint64 {
 	}
 	for _, p := range d.Progress {
 		m = domain.MaxCounterOf(m, p.PositionVer, p.StatusVer)
+	}
+	for _, fn := range d.Fonts {
+		m = domain.MaxCounterOf(m, fn.ContentVer, fn.ActiveVer)
 	}
 	return m
 }

@@ -204,6 +204,22 @@ CREATE TABLE IF NOT EXISTS sync_state (
     updated_at INTEGER NOT NULL
 );
 
+-- 可选跨端同步的自定义字体元数据清单（仅同步清单与云端不可变资产，默认不自动下载、不自动应用）
+CREATE TABLE IF NOT EXISTS synced_fonts (
+    filename TEXT PRIMARY KEY,
+    family TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    size INTEGER NOT NULL DEFAULT 0,
+    content_ver_c INTEGER NOT NULL DEFAULT 0,
+    content_ver_i TEXT NOT NULL DEFAULT '',
+    active INTEGER NOT NULL DEFAULT 1,
+    active_ver_c INTEGER NOT NULL DEFAULT 0,
+    active_ver_i TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_synced_fonts_active ON synced_fonts (active, family, filename);
+
 -- FTS5 全文检索（已下载诗集正文 + 独立句子库）
 CREATE VIRTUAL TABLE IF NOT EXISTS poems_fts USING fts5(
     poem_id UNINDEXED,

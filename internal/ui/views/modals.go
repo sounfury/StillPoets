@@ -18,6 +18,7 @@ func (a *AppUI) renderModals(c *ui.Context, pal theme.Palette) {
 	a.renderAddModal(c, pal)
 	a.renderQuoteEditorModal(c, pal)
 	a.renderQuoteDetailModal(c, pal)
+	a.renderPoemNoteModal(c, pal)
 	a.renderGroupManagerModal(c, pal)
 	a.renderSearchModal(c, pal)
 	a.renderTOCModal(c, pal)
@@ -398,28 +399,26 @@ func (a *AppUI) renderTypographyModal(c *ui.Context, pal theme.Palette) {
 						}
 					})
 					ui.Row(c.Key("typo-font-chips")).Gap(8).Wrap().Children(func() {
-						renderChip := func(family, label string) {
-							active := a.settings.FontFamily == family
+						renderDefaultChip := func() {
+							active := a.settings.FontFamily == ""
 							bg, fg, bd := pal.Background, pal.TextSecondary, pal.Border
 							if active {
 								bg, fg, bd = pal.Accent, pal.AccentText, pal.Accent
 							}
-							chip := ui.Box(c.Key("tf-"+label)).Padding(5, 10).Radius(999).Background(bg).Border(1, bd).Cursor(ui.CursorPointer).
+							chip := ui.Box(c.Key("tf-系统默认")).Padding(5, 10).Radius(999).Background(bg).Border(1, bd).Cursor(ui.CursorPointer).
 								Transition(theme.ColorTransition())
 							theme.ApplyPressScale(chip, 0.96)
 							chip.Children(func() {
-								el := ui.Text(c, label).FontSize(12).TextColor(fg)
-								if family != "" {
-									el.Font(family)
-								}
+								ui.Text(c, "系统默认").FontSize(12).TextColor(fg)
 							})
 							if chip.Clicked() {
-								a.applyFontFamily(family)
+								a.applyFontFamily("")
 							}
 						}
-						renderChip("", "系统默认")
-						for _, lf := range a.localFonts {
-							renderChip(lf.Family, lf.Family)
+						renderDefaultChip()
+						for _, item := range a.availableFonts {
+							item := item
+							a.renderTypographyFontChip(c, pal, item)
 						}
 					})
 				})

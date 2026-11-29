@@ -156,6 +156,8 @@ func (s *Service) setWebDAVProfileLocked(profile WebDAVProfile, clearDevices boo
 	s.releaseWebDAVClientLocked()
 	if clearDevices {
 		s.remoteDevices = nil
+		s.lastSyncError = ""
+		s.lastSyncErrAt = 0
 	}
 }
 
@@ -210,7 +212,10 @@ func (s *Service) GetSyncOverview(ctx context.Context) (SyncOverview, error) {
 	}
 	s.mu.Lock()
 	configured := s.profile.Enabled && s.profile.BaseURL != ""
+	syncFonts := s.profile.SyncFonts
 	devices := slices.Clone(s.remoteDevices)
+	lastSyncErr := s.lastSyncError
+	lastSyncErrAt := s.lastSyncErrAt
 	s.mu.Unlock()
 	pendingErr := ""
 	for _, p := range pending {
@@ -221,10 +226,13 @@ func (s *Service) GetSyncOverview(ctx context.Context) (SyncOverview, error) {
 	}
 	return SyncOverview{
 		Configured:    configured,
+		SyncFonts:     syncFonts,
 		InstallID:     meta.InstallID,
 		LocalRev:      meta.LocalRev,
 		Dirty:         meta.Dirty,
 		LastSyncAt:    meta.LastSyncAt,
+		LastSyncError: lastSyncErr,
+		LastSyncErrAt: lastSyncErrAt,
 		PendingCount:  len(pending),
 		PendingError:  pendingErr,
 		RemoteDevices: devices,
@@ -267,8 +275,40 @@ func (s *Service) beginSyncOp(ctx context.Context) (context.Context, context.Can
 	return runCtx, release, nil
 }
 
-// SyncNow 执行一次完整串行同步：先上传待发布导书资产并回读确认，再原子导出快照并合并发布。
+// SyncNow 执行一次完整串行静默同步（自动启动/切回前台/写入防抖使用，不弹出底部提示胶囊）。
 func (s *Service) SyncNow(ctx context.Context, forcePush bool) (*booksync.SyncResult, error) {
+	return s.SyncWithOptions(ctx, SyncOptions{ForcePush: forcePush, Interactive: false})
+}
+
+// SyncInteractive 执行一次由用户主动触发的完整串行同步（首页下拉刷新 / 设置页立即同步），期间展示云同步轻胶囊。
+func (s *Service) SyncInteractive(ctx context.Context, forcePush bool) (*booksync.SyncResult, error) {
+	return s.SyncWithOptions(ctx, SyncOptions{ForcePush: forcePush, Interactive: true})
+}
+
+func (s *Service) prepareSyncAssets(
+	runCtx context.Context,
+	client *webdav.Client,
+	engine *booksync.Engine,
+	startEpoch uint64,
+	toast func(SyncToastPhase, string),
+) (uploadedAny, uploadFailed bool, fontErrMsg string) {
+	// 0. 巡检当前远端 books/ 目录，若发现本机已下载/持有正文的诗集在远端缺失（例如升版前已切盘），自动补入待上传队列
+	s.reconcileRemoteMissingBooks(runCtx, client, startEpoch)
+
+	// 1. 先处理 pending_uploads（遵守「先传资产、回读确认、再发布书目元数据」铁律）
+	if pending, pErr := s.store.ListPendingUploads(runCtx); pErr == nil && len(pending) > 0 {
+		toast(SyncToastSyncing, fmt.Sprintf("正在同步待上传诗集（%d 本）…", len(pending)))
+	}
+	uploadedAny, uploadFailed = s.flushPendingUploads(runCtx, engine, startEpoch)
+
+	// 1.5 可选：若用户开启「同步导入的字体」，上传本机尚未上云的自定义字体文件并更新元数据
+	var fontUploaded bool
+	fontUploaded, fontErrMsg = s.syncLocalFontsToRemote(runCtx, engine, startEpoch)
+	return uploadedAny || fontUploaded, uploadFailed, fontErrMsg
+}
+
+// SyncWithOptions 执行完整串行同步：先上传待发布导书资产与（可选）自定义字体并回读确认，再原子导出快照并合并发布。
+func (s *Service) SyncWithOptions(ctx context.Context, opts SyncOptions) (*booksync.SyncResult, error) {
 	runCtx, release, err := s.beginSyncOp(ctx)
 	if err != nil {
 		return nil, err
@@ -277,33 +317,29 @@ func (s *Service) SyncNow(ctx context.Context, forcePush bool) (*booksync.SyncRe
 	client, startEpoch, err := s.newWebDAVClientWithEpoch()
 	if err != nil {
 		release()
+		if s.LoadWebDAVProfile().Enabled {
+			s.recordSyncError(startEpoch, err.Error())
+		}
 		return nil, err
 	}
 
-	s.emitSyncToast(SyncToastState{Phase: SyncToastSyncing, Message: "同步中…"})
-	s.LogEvent("sync", "sync started (forcePush=%v)", forcePush)
+	toast := func(phase SyncToastPhase, msg string) {
+		s.emitSyncToast(SyncToastState{Phase: phase, Message: msg, Interactive: opts.Interactive})
+	}
+	toast(SyncToastSyncing, "同步中…")
+	s.LogEvent("sync", "sync started (forcePush=%v, interactive=%v)", opts.ForcePush, opts.Interactive)
 
 	engine := booksync.NewEngine(client)
+	uploadedAny, uploadFailed, fontErrMsg := s.prepareSyncAssets(runCtx, client, engine, startEpoch, toast)
 
-	// 0. 巡检当前远端 books/ 目录，若发现本机已下载/持有正文的诗集在远端缺失（例如升版前已切盘），自动补入待上传队列
-	s.reconcileRemoteMissingBooks(runCtx, client, startEpoch)
-
-	// 1. 先处理 pending_uploads（遵守「先传资产、回读确认、再发布书目元数据」铁律）
-	if pending, pErr := s.store.ListPendingUploads(runCtx); pErr == nil && len(pending) > 0 {
-		s.emitSyncToast(SyncToastState{
-			Phase:   SyncToastSyncing,
-			Message: fmt.Sprintf("正在同步待上传诗集（%d 本）…", len(pending)),
-		})
-	}
-	uploadedAny, uploadFailed := s.flushPendingUploads(runCtx, engine, startEpoch)
-
-	s.emitSyncToast(SyncToastState{Phase: SyncToastSyncing, Message: "正在拉取并合并远端快照…"})
+	toast(SyncToastSyncing, "正在拉取并合并远端快照…")
 
 	// 2. 在同一 Store.mu 快照内同时读取元数据与最新待上传队列，彻底消除导书夹塞导致的幽灵书目（P0-3）
 	localData, meta, remainingPending, err := s.store.ExportSnapshotWithPending(runCtx)
 	if err != nil {
 		release()
-		s.emitSyncToast(SyncToastState{Phase: SyncToastError, Message: "同步失败"})
+		s.recordSyncError(startEpoch, err.Error())
+		toast(SyncToastError, "同步失败")
 		return nil, err
 	}
 	res, err := engine.Sync(runCtx, booksync.SyncRequest{
@@ -312,19 +348,20 @@ func (s *Service) SyncNow(ctx context.Context, forcePush bool) (*booksync.SyncRe
 		LocalCounter:    meta.LamportCounter,
 		LocalData:       localData,
 		HasDirty:        meta.Dirty || uploadedAny,
-		ForcePush:       forcePush || meta.LocalRev == 0,
+		ForcePush:       opts.ForcePush || meta.LocalRev == 0,
 		KnownRemoteRevs: meta.KnownRemoteRevs,
 		PendingBooks:    pendingBookIDs(remainingPending),
 	})
 	if err != nil {
 		release()
 		s.LogEvent("sync", "sync failed: %v", err)
-		s.emitSyncToast(SyncToastState{Phase: SyncToastError, Message: "云同步失败"})
+		s.recordSyncError(startEpoch, err.Error())
+		toast(SyncToastError, "云同步失败")
 		return nil, err
 	}
 
 	keepDirty := uploadFailed || len(remainingPending) > 0
-	if keepDirty {
+	if keepDirty || fontErrMsg != "" {
 		res.PartialSync = true
 	}
 	if err := s.applyWorkspaceSnapshot(runCtx, res, meta, startEpoch, keepDirty, true); err != nil {
@@ -333,7 +370,8 @@ func (s *Service) SyncNow(ctx context.Context, forcePush bool) (*booksync.SyncRe
 			return nil, err
 		}
 		s.LogEvent("sync", "apply merged snapshot failed: %v", err)
-		s.emitSyncToast(SyncToastState{Phase: SyncToastError, Message: "同步写库失败"})
+		s.recordSyncError(startEpoch, err.Error())
+		toast(SyncToastError, "同步写库失败")
 		return nil, err
 	}
 
@@ -352,7 +390,7 @@ func (s *Service) SyncNow(ctx context.Context, forcePush bool) (*booksync.SyncRe
 		s.notifyDataChanged()
 	}
 
-	s.reportSyncCompletion(res, len(remainingPending))
+	s.reportSyncCompletion(startEpoch, res, len(remainingPending), fontErrMsg, opts.Interactive)
 	return res, nil
 }
 
@@ -393,15 +431,45 @@ func (s *Service) applyWorkspaceSnapshot(ctx context.Context, res *booksync.Sync
 	return err
 }
 
-func (s *Service) reportSyncCompletion(res *booksync.SyncResult, remainingPending int) {
+func (s *Service) recordSyncError(epoch uint64, rawErr string) {
+	msg := strings.TrimSpace(SanitizeLogText(rawErr))
+	s.mu.Lock()
+	if s.workspaceEpoch == epoch {
+		s.lastSyncError = msg
+		if msg != "" {
+			s.lastSyncErrAt = domain.NowMillis()
+		} else {
+			s.lastSyncErrAt = 0
+		}
+	}
+	s.mu.Unlock()
+	s.notifyDataChanged()
+}
+
+func summarizePartialSyncIssue(res *booksync.SyncResult, remainingPending int, fontErrMsg string) string {
+	if fontErrMsg != "" {
+		return fontErrMsg
+	}
+	if len(res.Warnings) > 0 && res.Warnings[0].Err != nil {
+		return fmt.Sprintf("远端设备 %s 快照异常：%v", res.Warnings[0].InstallID, res.Warnings[0].Err)
+	}
+	if remainingPending > 0 {
+		return fmt.Sprintf("尚有 %d 本诗集待上传至 WebDAV", remainingPending)
+	}
+	return "部分内容未能完成同步"
+}
+
+func (s *Service) reportSyncCompletion(epoch uint64, res *booksync.SyncResult, remainingPending int, fontErrMsg string, interactive bool) {
 	if res.PartialSync {
-		s.LogEvent("sync", "partial sync finished (published=%v rev=%d remoteDevices=%d warnings=%d remainingPending=%d)",
-			res.Published, res.PublishedRev, len(res.RemoteDevices), len(res.Warnings), remainingPending)
-		s.emitSyncToast(SyncToastState{Phase: SyncToastPartial, Message: "部分同步"})
+		s.LogEvent("sync", "partial sync finished (published=%v rev=%d remoteDevices=%d warnings=%d remainingPending=%d fontErr=%q)",
+			res.Published, res.PublishedRev, len(res.RemoteDevices), len(res.Warnings), remainingPending, fontErrMsg)
+		s.recordSyncError(epoch, summarizePartialSyncIssue(res, remainingPending, fontErrMsg))
+		s.emitSyncToast(SyncToastState{Phase: SyncToastPartial, Message: "部分同步", Interactive: interactive})
 	} else {
 		s.LogEvent("sync", "sync succeeded (published=%v rev=%d remoteDevices=%d)",
 			res.Published, res.PublishedRev, len(res.RemoteDevices))
-		s.emitSyncToast(SyncToastState{Phase: SyncToastSuccess, Message: "云同步成功"})
+		s.recordSyncError(epoch, "")
+		s.emitSyncToast(SyncToastState{Phase: SyncToastSuccess, Message: "云同步成功", Interactive: interactive})
 	}
 }
 

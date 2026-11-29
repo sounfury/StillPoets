@@ -210,9 +210,122 @@ func (a *AppUI) syncActivityState() (busy bool, stage string) {
 
 // --- 一级设置主页 5 大分组 ---
 
+func (a *AppUI) renderCloudSyncStatusBadge(c *ui.Context, pal theme.Palette, ov app.SyncOverview, syncing bool, syncErrMsg string) {
+	switch {
+	case syncing:
+		ui.Box(c).Padding(2, 8).Radius(999).Background(pal.HighlightBg).Children(func() {
+			ui.Text(c, "同步中").FontSize(10).Bold().TextColor(pal.Accent)
+		})
+	case ov.Configured && syncErrMsg != "":
+		ui.Box(c).Padding(2, 8).Radius(999).Background(pal.HighlightBg).Border(1, pal.Accent).Children(func() {
+			ui.Text(c, "同步异常").FontSize(10).Bold().TextColor(pal.Accent)
+		})
+	case ov.Configured && ov.PendingCount > 0:
+		ui.Box(c).Padding(2, 8).Radius(999).Background(pal.HighlightBg).Children(func() {
+			ui.Textf(c, "待上传 %d 本", ov.PendingCount).FontSize(10).Bold().TextColor(pal.Accent)
+		})
+	case ov.Configured:
+		ui.Box(c).Padding(2, 8).Radius(999).Background(pal.HeroBg).Children(func() {
+			ui.Text(c, "已连接").FontSize(10).Bold().TextColor(pal.TextPrimary)
+		})
+	default:
+		ui.Box(c).Padding(2, 8).Radius(999).Background(pal.Background).Border(1, pal.Border).Children(func() {
+			ui.Text(c, "未配置").FontSize(10).TextColor(pal.TextMuted)
+		})
+	}
+}
+
+func (a *AppUI) renderCloudSyncActionPill(c *ui.Context, pal theme.Palette, configured, syncing bool) {
+	if configured {
+		syncBtn := ui.Row(c.Key("cloud-sync-pill")).
+			Padding(7, 13).
+			Gap(6).
+			Radius(999).
+			AlignItems(ui.Center).
+			Background(pal.Accent).
+			Cursor(ui.CursorPointer).
+			Disabled(syncing)
+		theme.ApplyPressScale(syncBtn, 0.95)
+		syncBtn.Children(func() {
+			if syncing {
+				ui.Spinner(c.Key("cloud-btn-spin")).FontSize(13).TextColor(pal.AccentText).Label("同步中")
+				ui.Text(c, "同步中").Font(theme.FontSans).FontSize(12).Bold().TextColor(pal.AccentText)
+			} else {
+				ui.Icon(c, components.IconRefresh).Width(13).Height(13).TextColor(pal.AccentText)
+				ui.Text(c, "立即同步").Font(theme.FontSans).FontSize(12).Bold().TextColor(pal.AccentText)
+			}
+		})
+		if syncBtn.Clicked() && !syncing {
+			a.triggerManualSync()
+		}
+		return
+	}
+	cfgBtn := ui.Row(c.Key("cloud-setup-pill")).
+		Padding(7, 13).
+		Radius(999).
+		AlignItems(ui.Center).
+		Background(pal.Accent).
+		Cursor(ui.CursorPointer)
+	theme.ApplyPressScale(cfgBtn, 0.95)
+	cfgBtn.Children(func() {
+		ui.Text(c, "立即配置").Font(theme.FontSans).FontSize(12).Bold().TextColor(pal.AccentText)
+	})
+	if cfgBtn.Clicked() {
+		a.openProfileSubpage(profileSubpageWebDAV)
+	}
+}
+
+func (a *AppUI) renderCloudSyncStatusBanner(c *ui.Context, pal theme.Palette, ov app.SyncOverview, syncing bool, stageMsg, syncErrMsg string) {
+	if syncing {
+		ui.Row(c.Key("cloud-sync-progress")).
+			FillWidth().
+			Padding(9, 12).
+			Gap(8).
+			Radius(8).
+			Background(pal.Background).
+			Border(1, pal.Border).
+			AlignItems(ui.Center).
+			Children(func() {
+				ui.Spinner(c.Key("cloud-bar-spin")).FontSize(14).TextColor(pal.Accent).Label(stageMsg)
+				ui.Text(c, stageMsg).Font(theme.FontSans).FontSize(12).TextColor(pal.TextSecondary).Grow(1).MaxLines(1)
+			})
+		return
+	}
+	if !ov.Configured || syncErrMsg == "" {
+		return
+	}
+	errRow := ui.Row(c.Key("cloud-sync-error")).
+		FillWidth().
+		Padding(9, 12).
+		Gap(8).
+		Radius(8).
+		Background(pal.HighlightBg).
+		Border(1, pal.Accent.Alpha(0.45)).
+		AlignItems(ui.Start).
+		Cursor(ui.CursorPointer)
+	errRow.Children(func() {
+		ui.Icon(c, components.IconAlertCircle).Width(15).Height(15).TextColor(pal.Accent)
+		ui.Column(c).Grow(1).Gap(2).Children(func() {
+			header := "最近一次云同步异常"
+			if ov.LastSyncErrAt > 0 {
+				header += " · " + formatSyncTimeShort(ov.LastSyncErrAt)
+			}
+			ui.Text(c, header).Font(theme.FontSans).FontSize(11).Bold().TextColor(pal.Accent)
+			ui.Text(c, syncErrMsg).Font(theme.FontSans).FontSize(11.5).LineHeight(1.45).TextColor(pal.TextSecondary).MaxLines(3)
+		})
+	})
+	if errRow.Clicked() {
+		a.openProfileSubpage(profileSubpageWebDAV)
+	}
+}
+
 func (a *AppUI) renderCloudSyncSummarySection(c *ui.Context, pal theme.Palette) {
 	syncing, stageMsg := a.syncActivityState()
 	ov := a.syncOverview
+	syncErrMsg := strings.TrimSpace(ov.LastSyncError)
+	if syncErrMsg == "" {
+		syncErrMsg = strings.TrimSpace(ov.PendingError)
+	}
 
 	ui.Column(c.Key("sec-cloud-group")).FillWidth().Gap(8).Children(func() {
 		a.renderSettingsGroupLabel(c, pal, "云端同步")
@@ -225,29 +338,11 @@ func (a *AppUI) renderCloudSyncSummarySection(c *ui.Context, pal theme.Palette) 
 			Background(pal.Surface).
 			Border(1, pal.Border).
 			Children(func() {
-				// 顶部概览 + 立即同步（带旋转等待态）
 				ui.Row(c.Key("cloud-top-row")).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 					ui.Column(c).Grow(1).Gap(4).Children(func() {
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 							ui.Text(c, "WebDAV 多端同步").Font(theme.FontSerif).FontSize(16).Bold().TextColor(pal.TextPrimary)
-							switch {
-							case syncing:
-								ui.Box(c).Padding(2, 8).Radius(999).Background(pal.HighlightBg).Children(func() {
-									ui.Text(c, "同步中").FontSize(10).Bold().TextColor(pal.Accent)
-								})
-							case ov.Configured && ov.PendingCount > 0:
-								ui.Box(c).Padding(2, 8).Radius(999).Background(pal.HighlightBg).Children(func() {
-									ui.Textf(c, "待上传 %d 本", ov.PendingCount).FontSize(10).Bold().TextColor(pal.Accent)
-								})
-							case ov.Configured:
-								ui.Box(c).Padding(2, 8).Radius(999).Background(pal.HeroBg).Children(func() {
-									ui.Text(c, "已连接").FontSize(10).Bold().TextColor(pal.TextPrimary)
-								})
-							default:
-								ui.Box(c).Padding(2, 8).Radius(999).Background(pal.Background).Border(1, pal.Border).Children(func() {
-									ui.Text(c, "未配置").FontSize(10).TextColor(pal.TextMuted)
-								})
-							}
+							a.renderCloudSyncStatusBadge(c, pal, ov, syncing, syncErrMsg)
 						})
 
 						subText := "支持坚果云、Nextcloud、群晖 NAS 与 AList"
@@ -260,61 +355,10 @@ func (a *AppUI) renderCloudSyncSummarySection(c *ui.Context, pal theme.Palette) 
 						}
 						ui.Text(c, subText).Font(theme.FontSans).FontSize(12).TextColor(pal.TextMuted).MaxLines(1)
 					})
-
-					if ov.Configured {
-						syncBtn := ui.Row(c.Key("cloud-sync-pill")).
-							Padding(7, 13).
-							Gap(6).
-							Radius(999).
-							AlignItems(ui.Center).
-							Background(pal.Accent).
-							Cursor(ui.CursorPointer).
-							Disabled(syncing)
-						theme.ApplyPressScale(syncBtn, 0.95)
-						syncBtn.Children(func() {
-							if syncing {
-								ui.Spinner(c.Key("cloud-btn-spin")).FontSize(13).TextColor(pal.AccentText).Label("同步中")
-								ui.Text(c, "同步中").Font(theme.FontSans).FontSize(12).Bold().TextColor(pal.AccentText)
-							} else {
-								ui.Icon(c, components.IconRefresh).Width(13).Height(13).TextColor(pal.AccentText)
-								ui.Text(c, "立即同步").Font(theme.FontSans).FontSize(12).Bold().TextColor(pal.AccentText)
-							}
-						})
-						if syncBtn.Clicked() && !syncing {
-							a.triggerManualSync()
-						}
-					} else {
-						cfgBtn := ui.Row(c.Key("cloud-setup-pill")).
-							Padding(7, 13).
-							Radius(999).
-							AlignItems(ui.Center).
-							Background(pal.Accent).
-							Cursor(ui.CursorPointer)
-						theme.ApplyPressScale(cfgBtn, 0.95)
-						cfgBtn.Children(func() {
-							ui.Text(c, "立即配置").Font(theme.FontSans).FontSize(12).Bold().TextColor(pal.AccentText)
-						})
-						if cfgBtn.Clicked() {
-							a.openProfileSubpage(profileSubpageWebDAV)
-						}
-					}
+					a.renderCloudSyncActionPill(c, pal, ov.Configured, syncing)
 				})
 
-				// 同步进行中展开内联阶段进度条（带原生旋转等待动画）
-				if syncing {
-					ui.Row(c.Key("cloud-sync-progress")).
-						FillWidth().
-						Padding(9, 12).
-						Gap(8).
-						Radius(8).
-						Background(pal.Background).
-						Border(1, pal.Border).
-						AlignItems(ui.Center).
-						Children(func() {
-							ui.Spinner(c.Key("cloud-bar-spin")).FontSize(14).TextColor(pal.Accent).Label(stageMsg)
-							ui.Text(c, stageMsg).Font(theme.FontSans).FontSize(12).TextColor(pal.TextSecondary).Grow(1).MaxLines(1)
-						})
-				}
+				a.renderCloudSyncStatusBanner(c, pal, ov, syncing, stageMsg, syncErrMsg)
 
 				a.renderSettingsDivider(c, pal)
 
@@ -524,8 +568,13 @@ func (a *AppUI) renderTypographySummarySection(c *ui.Context, pal theme.Palette)
 				a.renderSettingsDivider(c, pal)
 
 				subHint := fmt.Sprintf("%.0f pt · %.2f 倍行距 · 调整字号、行距、字重与自定义字体", a.fontSizeSlider, a.lineHeightSlider)
-				if len(a.localFonts) > 0 {
-					subHint = fmt.Sprintf("%.0f pt · %.2f 倍行距 · 已导入 %d 款自定义字体", a.fontSizeSlider, a.lineHeightSlider, len(a.localFonts))
+				if len(a.availableFonts) > 0 {
+					localCount, cloudCount := countFontSources(a.availableFonts)
+					if cloudCount > 0 {
+						subHint = fmt.Sprintf("%.0f pt · %.2f 倍行距 · 本机 %d 款 / 云端 %d 款字体", a.fontSizeSlider, a.lineHeightSlider, localCount, cloudCount)
+					} else {
+						subHint = fmt.Sprintf("%.0f pt · %.2f 倍行距 · 已导入 %d 款自定义字体", a.fontSizeSlider, a.lineHeightSlider, localCount)
+					}
 				}
 				a.renderSettingsNavRow(c, pal, settingsNavRow{
 					key:      "nav-fonts-sub",

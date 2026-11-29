@@ -246,12 +246,17 @@ func (a *AppUI) renderPoemLine(c *ui.Context, pal theme.Palette, args poemStanza
 			Border(1, ui.Transparent)
 		a.applyPoemLineBoxStyle(textBox, pal, args, item, hasCtxSelection)
 		textBox.Children(func() {
-			ui.Text(c, item.line).
-				Font(args.poetryFont).
-				FontSize(args.fontSize).
-				FontWeight(args.fontWeight).
-				LineHeight(args.lineHeight).
-				TextColor(pal.TextPrimary)
+			a.renderTextWithInlineNotes(c, pal, inlineNoteTextConfig{
+				keyPrefix:   fmt.Sprintf("ln-%d", item.lineNum),
+				text:        item.line,
+				poem:        args.poem,
+				font:        args.poetryFont,
+				fontSize:    args.fontSize,
+				fontWeight:  args.fontWeight,
+				lineHeight:  args.lineHeight,
+				textColor:   pal.TextPrimary,
+				interactive: args.isCurrent && !a.selectingLines && !hasCtxSelection,
+			})
 		})
 	})
 

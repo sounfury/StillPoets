@@ -6,13 +6,17 @@ import "strings"
 // 兼顾 iOS (CoreText cascadeList)、Android (Typeface 通用族回退) 与 Linux (Pango/Fontconfig)。
 const (
 	// FontBrand 用于顶部品牌字标「StillPoets」与平板左侧「S」徽标（经典出版衬线）。
-	FontBrand = "Baskerville, Georgia, Palatino, Noto Serif CJK SC, DejaVu Serif, serif"
+	FontBrand = "Baskerville, Georgia, Palatino, Songti SC, Noto Serif CJK SC, PingFang SC, serif"
 
-	// FontSerif 用于诗句正文、书封书名、区块标题与统计主数字（人文宋体 / 文学衬线）。
-	FontSerif = "Georgia, Songti SC, STSong, Hiragino Mincho ProN, Noto Serif CJK SC, DejaVu Serif, serif"
+	// FontSerif 用于诗句正文、书封书名、区块标题与统计主数字。
+	// 避免将日文字体（如 Hiragino Mincho ProN）、残缺旧字库（STSong）或纯拉丁字体置于简中字体之前，
+	// 杜绝同一诗行内部分汉字命中细明体、其余简中字回退黑体导致的笔画粗细不一。
+	// - macOS / 已安装宋体的环境：优先使用全字集 Songti SC / Noto Serif CJK SC
+	// - iOS / Android 默认环境：统一回退至全字集多字重系统字体（PingFang SC / system-ui），字重 300–600 笔画完全一致
+	FontSerif = "Songti SC, Noto Serif CJK SC, Source Han Serif SC, PingFang SC, system-ui, sans-serif"
 
-	// FontNote 用于诗人署名、副标题、题记、落款与书籍出处（温和楷韵 / 衬线注记）。
-	FontNote = "Kaiti SC, STKaiti, Georgia, Songti SC, Hiragino Mincho ProN, Noto Serif CJK SC, serif"
+	// FontNote 用于诗人署名、副标题、题记、落款与书籍出处。
+	FontNote = "Kaiti SC, Songti SC, Noto Serif CJK SC, Source Han Serif SC, PingFang SC, system-ui, sans-serif"
 
 	// FontSans 用于导航、Tab、筛选胶囊、按钮与设置说明（清晰克制的界面无衬线）。
 	FontSans = "system-ui, PingFang SC, Noto Sans CJK SC, DejaVu Sans, sans-serif"

@@ -72,6 +72,10 @@ func (s *Store) snapshotData(ctx context.Context) (booksync.SnapshotData, error)
 	if err != nil {
 		return booksync.SnapshotData{}, err
 	}
+	data.Fonts, err = selectRows(ctx, s, decodeSyncedFont, `SELECT `+syncedFontColumns+` FROM synced_fonts ORDER BY filename`)
+	if err != nil {
+		return booksync.SnapshotData{}, err
+	}
 	return data, nil
 }
 
@@ -153,6 +157,9 @@ func snapshotStatements(merged booksync.SnapshotData, now int64) []sqlite.Statem
 	}
 	for _, ev := range merged.ReadingEvents {
 		statements = append(statements, putReadingEventStmts(ev)...)
+	}
+	for _, f := range merged.Fonts {
+		statements = append(statements, putSyncedFont(f))
 	}
 
 	return statements

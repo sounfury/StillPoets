@@ -22,17 +22,25 @@
       "type": "0",
       "lock": "0",
       "isLanZouCloud": "0",
-      "version": "0.1.12",
-      "versionDate": "2026-11-28T16:13:47Z",
-      "versionDescription": "• 选区拉手防边缘误触优化：诗行高亮改为紧贴实际诗句宽度，起止手柄重构为首行顶边与\n末行底边的居中 ──●── 宽热区拉手（96×28~34dp，强制远离屏幕左右边缘 ≥ 80dp），\n彻底避免触发手机系统侧滑返回手势。\n• 点选扩选与菜单避让打磨：选区激活后支持直接轻点其他诗句一键扩选，按偏已选文字不误关；\n悬浮菜单上方净空 20dp 彻底避开上手柄，并新增菜单右上 × 关闭按钮。",
-      "downloadURL": "https://github.com/sounfury/StillPoets/releases/download/v0.1.12/StillPoets-0.1.12-ios-arm64-unsigned.ipa",
-      "size": 10001535,
+      "version": "0.1.13",
+      "versionDate": "2026-11-29T04:29:41Z",
+      "versionDescription": "• 诗中批注点击弹窗直看：阅读器自动识别诗行与题记中的行内批注标记（如 [1]、① 等），\n轻点即可弹出紧凑批注小窗直接阅读并在多条批注间切换，无需滚动到诗末；诗题旁亦新增快捷批注入口。\n• 云同步提示降噪与首页下拉刷新：启动/回前台/写入防抖等后台自动同步全程静默不弹提示胶囊，\n同步异常统一汇总展示在设置页；首页诗集与散页列表新增原生下拉刷新，仅用户主动触发同步时展示云同步轻胶囊。\n• 默认字体粗细不一根因修复：重构默认阅读字体栈，移除在 iOS/Android 简中环境下导致部分汉字落入日文细明体或残缺字库的回退项，确保默认诗歌正文字重均匀一致。\n• 自定义字体按需云同步：WebDAV 同步页新增「同步导入的字体」开关（仅同步字体本身，不自动更改各端当前阅读字体）；\n云端同步的自定义字体默认不自动下载，在字体设置页以云朵标识展示，点击后才按需下载并校验 SHA-256。",
+      "downloadURL": "https://github.com/sounfury/StillPoets/releases/download/v0.1.13/StillPoets-0.1.13-ios-arm64-unsigned.ipa",
+      "size": 10050588,
       "screenshotURLs": [
         "https://raw.githubusercontent.com/sounfury/StillPoets/main/docs/prototypes/stillpoets-v3-shelf-fragments.png",
         "https://raw.githubusercontent.com/sounfury/StillPoets/main/docs/prototypes/stillpoets-v3-editorial.png",
         "https://raw.githubusercontent.com/sounfury/StillPoets/main/docs/prototypes/stillpoets-v3-settings.png"
       ],
       "versions": [
+        {
+          "version": "0.1.13",
+          "date": "2026-11-29T04:29:41Z",
+          "localizedDescription": "• 诗中批注点击弹窗直看：阅读器自动识别诗行与题记中的行内批注标记（如 [1]、① 等），\n轻点即可弹出紧凑批注小窗直接阅读并在多条批注间切换，无需滚动到诗末；诗题旁亦新增快捷批注入口。\n• 云同步提示降噪与首页下拉刷新：启动/回前台/写入防抖等后台自动同步全程静默不弹提示胶囊，\n同步异常统一汇总展示在设置页；首页诗集与散页列表新增原生下拉刷新，仅用户主动触发同步时展示云同步轻胶囊。\n• 默认字体粗细不一根因修复：重构默认阅读字体栈，移除在 iOS/Android 简中环境下导致部分汉字落入日文细明体或残缺字库的回退项，确保默认诗歌正文字重均匀一致。\n• 自定义字体按需云同步：WebDAV 同步页新增「同步导入的字体」开关（仅同步字体本身，不自动更改各端当前阅读字体）；\n云端同步的自定义字体默认不自动下载，在字体设置页以云朵标识展示，点击后才按需下载并校验 SHA-256。",
+          "downloadURL": "https://github.com/sounfury/StillPoets/releases/download/v0.1.13/StillPoets-0.1.13-ios-arm64-unsigned.ipa",
+          "size": 10050588,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "0.1.12",
           "date": "2026-11-28T16:13:47Z",

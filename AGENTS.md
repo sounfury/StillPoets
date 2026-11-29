@@ -27,14 +27,14 @@
     - `modules/appupdater/`：Android 应用内 APK 未知来源权限探测与 `FileProvider` 安装桥接。
     - `modules/photosaver/`：Android `MediaStore` / iOS `PHPhotoLibrary` 相册直存桥接。
 - **当前阶段与范围收敛**：
-  - **已落地功能（截至 v0.1.12）**：EPUB 解析导入与原件备份、入口 B 独立散页库、WebDAV 元数据/阅读事件同步与 `inbox/` 无感消费、现代诗阅读器（长按上下居中宽热区拉手跨行/跨段拖选、点行一键扩选与全功能悬浮菜单、勾选多行划句、目录实时全文检索、全局检索高亮、偶遇进度保护、自定义字体/字重）、三套主题与平板双栏、双端原生小组件、Android 应用内自动更新、完整读诗统计看板（完读墙 / 热力图 / 昼夜节律 / 诗人作者云）、高清分享卡片导出、零部署油猴书库管理与 Z-Library 一键直投。
+  - **已落地功能（截至 v0.1.13）**：EPUB 解析导入与原件备份、入口 B 独立散页库、WebDAV 元数据/阅读事件/可选自定义字体同步与 `inbox/` 无感消费（平时自动同步静默无打扰，异常展示在设置页，首页支持下拉刷新触发主动同步）、现代诗阅读器（诗中行内批注点击弹窗直看、长按上下居中宽热区拉手跨行/跨段拖选、点行一键扩选与全功能悬浮菜单、勾选多行划句、目录实时全文检索、全局检索高亮、偶遇进度保护、统一字重默认字体与按需云同步自定义字体/字重）、三套主题与平板双栏、双端原生小组件、Android 应用内自动更新、完整读诗统计看板（完读墙 / 热力图 / 昼夜节律 / 诗人作者云）、高清分享卡片导出、零部署油猴书库管理与 Z-Library 一键直投。
   - **待推进 V1.1 剩余项**：单诗微批注与长书评、古诗词竖排阅读。除非明确要求，不要无故扩散范围。
 
 ---
 
 ## 3. 架构与安全铁律
 
-1. **元数据与正文物理分离**：多端采用 **Per-Device 单写者代次快照**（`StillPoets/state/device_<installId>_<rev>.json.gz`，保留最近 2 份已验证代次，基于 Lamport 逻辑时钟字段级确定性合并）同步元数据与阅读事件（`groups` / `books` 含不可变 `contentPath` / `favorites` / `quotes` / `progress` 含 `readPoemIds` / `readingEvents`）；外观设置、小组件配置与自定义字体留在**本机**；诗集正文（`parsed.spbook.json.gz`）严格按需下载，不自动全量拉取。
+1. **元数据与正文物理分离**：多端采用 **Per-Device 单写者代次快照**（`StillPoets/state/device_<installId>_<rev>.json.gz`，保留最近 2 份已验证代次，基于 Lamport 逻辑时钟字段级确定性合并）同步元数据、阅读事件与可选自定义字体清单（`groups` / `books` 含不可变 `contentPath` / `favorites` / `quotes` / `progress` 含 `readPoemIds` / `readingEvents` / `fonts`）；外观设置、当前启用字体与小组件配置留在**本机**；诗集正文（`parsed.spbook.json.gz`）与云端同步自定义字体（`StillPoets/fonts/<sha256>/<filename>`）严格按需下载，不自动全量拉取。
 2. **油猴脚本与 `inbox/` 安全边界**：油猴脚本仅在独立可信入口接受 WebDAV 凭据（严禁在第三方页面暴露密码输入），写回快照必须采用 2A 累计稀疏快照仅管理 `groups` / `books`（绝不覆盖/污染收藏、散页、进度与统计）；`StillPoets/inbox/<bookId>.ready.json` 必须校验 SHA-256、写入不可变 `builds/<attemptId>/parsed.spbook.json.gz`，且仅在新代次快照回读验证包含该书后再删除清单。
 3. **双入口互不污染**：入口 A（结构化诗集）与入口 B（散装独立句子）在数据模型、存储与筛选上保持独立。
 4. **凭据安全**：WebDAV 账号密码严禁写入 `settings.json`、SQLite、同步文件或日志，必须使用系统级安全存储（iOS Keychain / Android Keystore）。

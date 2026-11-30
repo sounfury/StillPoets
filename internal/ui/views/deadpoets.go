@@ -5,7 +5,7 @@ import "time"
 // 《死亡诗社》（Dead Poets Society）默认内置台词与轻量彩蛋文案，
 // 统一集中管理，避免散落硬编码；所有彩蛋纯属本机 UI 表现，不写入数据库或 WebDAV 同步。
 const (
-	// 短空间默认句：设置主页预览条、App 内小组件预览及双端 2×2 / 4×2 空小组件
+	// 短空间默认句：App 内小组件预览及双端 2×2 / 4×2 空小组件
 	dpsShortDefaultQuote = "诗歌、美丽、浪漫、爱情，才是我们活着的意义。"
 	dpsShortDefaultMeta  = "《死亡诗社》 · 导入诗集或记散页后自动轮播"
 
@@ -33,9 +33,6 @@ type dpsSpecimen struct {
 }
 
 var dpsInlineSpecimens = []dpsSpecimen{
-	{
-		ZH: dpsShortDefaultQuote,
-	},
 	{
 		ZH: "诗歌、美丽、浪漫、爱情，这些才是我们活着的意义。",
 		EN: "Poetry, beauty, romance, love — these are what we stay alive for.",
@@ -72,9 +69,6 @@ var dpsInlineSpecimens = []dpsSpecimen{
 }
 
 var dpsFontsSpecimens = []dpsSpecimen{
-	{
-		ZH: dpsThoreauOpening,
-	},
 	{
 		ZH: dpsThoreauOpening,
 		EN: dpsThoreauOpeningEN,

@@ -195,6 +195,9 @@ func buildEntryStanzas(poem *domain.Poem, content []textBlock) {
 		}
 	}
 	flush()
+	if poem.Kind != domain.EntryKindProse {
+		domain.NormalizeStanzaIndents(poem.Stanzas)
+	}
 }
 
 func indentVerseLine(line string, indent int) string {

@@ -417,3 +417,176 @@ func TestReaderLongPressTabletAndDarkTheme(t *testing.T) {
 		t.Fatalf("tablet dark theme render returned nil image")
 	}
 }
+
+func TestReaderSelectionHugsIndentedPoemLineTightly(t *testing.T) {
+	ctx := t.Context()
+	svc, err := app.Open(ctx, t.TempDir(), app.NewMemorySecretStore())
+	if err != nil {
+		t.Fatalf("app.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+
+	sp := &domain.SPBook{
+		SchemaVersion: 1,
+		BookID:        "book-indent-1",
+		Title:         "缩进诗集",
+		Author:        "测试诗人",
+		SourceFormat:  "epub",
+		Poems: []domain.Poem{
+			{
+				ID:         "poem-indent",
+				BookID:     "book-indent-1",
+				OrderIndex: 0,
+				Kind:       domain.EntryKindPoem,
+				Title:      "阶梯诗",
+				Author:     "测试诗人",
+				Stanzas: []domain.Stanza{
+					{Lines: []string{
+						"第一行无缩进",
+						"　　　　第二行四格缩进",
+						"　　第三行是一句带有缩进且需要自动换行的长诗句用于验证右侧不会溢出屏幕边界",
+					}},
+				},
+			},
+		},
+	}
+	book := domain.Book{
+		ID:          "book-indent-1",
+		Title:       "缩进诗集",
+		Author:      "测试诗人",
+		ContentHash: "hash-indent-1",
+		RawFilename: "indent.epub",
+		PoemCount:   1,
+	}
+	if err := svc.Store().UpsertImportedBook(ctx, book, sp); err != nil {
+		t.Fatalf("UpsertImportedBook: %v", err)
+	}
+
+	appUI := NewAppUI(svc, nil, nil)
+	appUI.openBook(book.ID, "poem-indent", nil, true)
+	appUI.reloadSync(ctx)
+
+	tester := ui.NewTester(appUI.Render, 390, 844)
+	tester.Frame()
+
+	line1Rect, ok := tester.Find("第一行无缩进")
+	if !ok {
+		t.Fatalf("line 1 not found")
+	}
+	line2Rect, ok := tester.Find("第二行四格缩进")
+	if !ok {
+		t.Fatalf("line 2 trimmed body not found; texts=%v", tester.Texts())
+	}
+	if line2Rect.X-line1Rect.X < 40 {
+		t.Fatalf("expected indented line 2 to stay visually shifted right: line1.X=%.1f line2.X=%.1f", line1Rect.X, line2Rect.X)
+	}
+
+	// 长按第 2 行后，选区手柄应围绕可见正文居中，而不是偏到左侧空白里
+	longPressText(t, tester, "第二行四格缩进")
+	if appUI.poemCtxTarget == nil || appUI.poemCtxTarget.lineStart != 2 {
+		t.Fatalf("expected line 2 selected, got %+v", appUI.poemCtxTarget)
+	}
+	handleInfo, ok := tester.Access("选区起点手柄")
+	if !ok {
+		t.Fatalf("start handle not found")
+	}
+	handleCX := handleInfo.Bounds.X + handleInfo.Bounds.W*0.5
+	textCX := line2Rect.X + line2Rect.W*0.5
+	if diff := handleCX - textCX; diff < -12 || diff > 12 {
+		t.Fatalf("handle should center on visible indented text: handleCX=%.1f textCX=%.1f (line2=%+v)", handleCX, textCX, line2Rect)
+	}
+
+	// 点击第 2 行左侧缩进空白区，不应命中 textBox，应直接关闭选区
+	tester.ClickAt(line1Rect.X+4, line2Rect.Y+line2Rect.H*0.5)
+	tester.Frame()
+	if appUI.poemCtxTarget != nil {
+		t.Fatalf("expected clicking left indent whitespace to dismiss selection")
+	}
+
+	// 验证长缩进行不会溢出屏幕右侧
+	line3Rect, ok := tester.Find("第三行是一句带有缩进且需要自动换行的长诗句用于验证右侧不会溢出屏幕边界")
+	if !ok {
+		t.Fatalf("line 3 not found")
+	}
+	if line3Rect.X+line3Rect.W > 390-16 {
+		t.Fatalf("indented long line overflowed viewport: rect=%+v", line3Rect)
+	}
+}
+
+func TestReaderStripsUniformIndentOnStoredPoem(t *testing.T) {
+	ctx := t.Context()
+	svc, err := app.Open(ctx, t.TempDir(), app.NewMemorySecretStore())
+	if err != nil {
+		t.Fatalf("app.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+
+	// 模拟已入库旧诗集（每行均带有 4 个全角空格的统一缩进）
+	sp := &domain.SPBook{
+		SchemaVersion: 1,
+		BookID:        "book-baudelaire-1",
+		Title:         "恶之花",
+		Author:        "夏尔·波德莱尔",
+		SourceFormat:  "epub",
+		Poems: []domain.Poem{
+			{
+				ID:         "poem-moesta",
+				BookID:     "book-baudelaire-1",
+				OrderIndex: 0,
+				Kind:       domain.EntryKindPoem,
+				Title:      "苦闷和流浪",
+				Author:     "夏尔·波德莱尔",
+				Stanzas: []domain.Stanza{
+					{Lines: []string{
+						"　　　　你说，阿加特，你的心可曾高飞？",
+						"　　　　远离这丑恶城市的黑色海洋，",
+						"　　　　童贞般蔚蓝、清澄、深邃的海洋？",
+					}},
+					{Lines: []string{
+						"　　　　海，浩瀚的海，抚慰我们的劳动！",
+					}},
+				},
+			},
+		},
+	}
+	book := domain.Book{
+		ID:          "book-baudelaire-1",
+		Title:       "恶之花",
+		Author:      "夏尔·波德莱尔",
+		ContentHash: "hash-baudelaire-1",
+		RawFilename: "baudelaire.epub",
+		PoemCount:   1,
+	}
+	if err := svc.Store().UpsertImportedBook(ctx, book, sp); err != nil {
+		t.Fatalf("UpsertImportedBook: %v", err)
+	}
+
+	appUI := NewAppUI(svc, nil, nil)
+	appUI.openBook(book.ID, "poem-moesta", nil, true)
+	appUI.reloadSync(ctx)
+
+	tester := ui.NewTester(appUI.Render, 390, 844)
+	tester.Frame()
+
+	titleRect, ok := tester.Find("苦闷和流浪")
+	if !ok {
+		t.Fatalf("title not found")
+	}
+	line1Rect, ok := tester.Find("你说，阿加特，你的心可曾高飞？")
+	if !ok {
+		t.Fatalf("stripped line 1 not found; texts=%v", tester.Texts())
+	}
+	line2Rect, ok := tester.Find("远离这丑恶城市的黑色海洋，")
+	if !ok {
+		t.Fatalf("stripped line 2 not found")
+	}
+	// 扣除公共 4em 缩进后，正文应紧靠标题左基准（仅相差 textBox 自身的 8pt padding + 1pt border），
+	// 不再整体向右偏出 ~72pt
+	if shift := line1Rect.X - titleRect.X; shift < 0 || shift > 16 {
+		t.Fatalf("expected uniform 4em indent stripped: title.X=%.1f line1.X=%.1f (shift=%.1f)", titleRect.X, line1Rect.X, shift)
+	}
+	// 原本被 4em 挤成两行孤字的 15 字诗句，现在单行高度应与 13 字短行基本一致（不再折行）
+	if line1Rect.H > line2Rect.H+6 {
+		t.Fatalf("expected 15-char verse not to wrap into orphan line: line1.H=%.1f line2.H=%.1f", line1Rect.H, line2Rect.H)
+	}
+}

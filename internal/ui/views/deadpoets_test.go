@@ -19,11 +19,11 @@ func TestDeadPoetsSpecimensAndMidnightWindow(t *testing.T) {
 		t.Fatalf("Thoreau opening quote incomplete: %q", dpsThoreauOpening)
 	}
 
-	// 排版预览条：首项纯中文，后续项全部中英对照，且支持循环索引
-	if spec0 := inlinePreviewSpecimen(0); spec0.ZH != dpsShortDefaultQuote || spec0.EN != "" {
-		t.Fatalf("inline specimen[0] = %+v, want default Chinese only", spec0)
+	// 排版预览条：全部为中英对照（默认即双语），且支持循环索引
+	if spec0 := inlinePreviewSpecimen(0); !strings.Contains(spec0.ZH, "诗歌、美丽、浪漫、爱情") || strings.TrimSpace(spec0.EN) == "" {
+		t.Fatalf("inline specimen[0] = %+v, want bilingual default", spec0)
 	}
-	for i := 1; i < len(dpsInlineSpecimens); i++ {
+	for i := 0; i < len(dpsInlineSpecimens); i++ {
 		sp := inlinePreviewSpecimen(i)
 		if strings.TrimSpace(sp.ZH) == "" || strings.TrimSpace(sp.EN) == "" {
 			t.Fatalf("inline specimen[%d] should contain both ZH and EN: %+v", i, sp)
@@ -33,11 +33,11 @@ func TestDeadPoetsSpecimensAndMidnightWindow(t *testing.T) {
 		t.Fatalf("inlinePreviewSpecimen should wrap around")
 	}
 
-	// 字体二级页标本卡：首项为梭罗 7 行，次项起为中英对照
-	if spec0 := fontsPreviewSpecimen(0); spec0.ZH != dpsThoreauOpening || spec0.EN != "" {
-		t.Fatalf("fonts specimen[0] = %+v, want Thoreau opening", spec0)
+	// 字体二级页标本卡：全部为中英对照，首项为梭罗 7 行双语
+	if spec0 := fontsPreviewSpecimen(0); spec0.ZH != dpsThoreauOpening || spec0.EN != dpsThoreauOpeningEN {
+		t.Fatalf("fonts specimen[0] = %+v, want bilingual Thoreau opening", spec0)
 	}
-	for i := 1; i < len(dpsFontsSpecimens); i++ {
+	for i := 0; i < len(dpsFontsSpecimens); i++ {
 		sp := fontsPreviewSpecimen(i)
 		if strings.TrimSpace(sp.ZH) == "" || strings.TrimSpace(sp.EN) == "" {
 			t.Fatalf("fonts specimen[%d] should contain both ZH and EN: %+v", i, sp)
@@ -109,14 +109,17 @@ func TestDeadPoetsEasterEggsUIInteraction(t *testing.T) {
 		t.Fatalf("expected midnight cave quiet line in empty quotes")
 	}
 
-	// 3. 「我的」主页：排版预览条轻点切换中英对照
+	// 3. 「我的」主页：排版预览条默认即为中英对照，轻点切换下一句双语台词
 	appUI.activeTab = components.TabProfile
 	appUI.profileSub = profileSubpageNone
 	tt.Frame()
-	if _, ok := tt.Find(dpsShortDefaultQuote); !ok {
-		t.Fatalf("expected short Dead Poets default quote in profile preview")
+	if _, ok := tt.Find(dpsInlineSpecimens[0].ZH); !ok {
+		t.Fatalf("expected default bilingual ZH quote in profile preview")
 	}
-	if err := tt.Click(dpsShortDefaultQuote); err != nil {
+	if _, ok := tt.Find(dpsInlineSpecimens[0].EN); !ok {
+		t.Fatalf("expected default bilingual EN quote in profile preview")
+	}
+	if err := tt.Click(dpsInlineSpecimens[0].ZH); err != nil {
 		t.Fatalf("click inline preview quote: %v", err)
 	}
 	tt.Frame()
@@ -124,15 +127,18 @@ func TestDeadPoetsEasterEggsUIInteraction(t *testing.T) {
 		t.Fatalf("inlineSpecimenIdx = %d, want 1", appUI.inlineSpecimenIdx)
 	}
 	if _, ok := tt.Find(dpsInlineSpecimens[1].EN); !ok {
-		t.Fatalf("expected bilingual English line after tapping inline preview")
+		t.Fatalf("expected next bilingual English line after tapping inline preview")
 	}
 
-	// 4. 字体二级页：默认梭罗 7 行，轻点切换至梭罗中英对照
+	// 4. 字体二级页：默认梭罗 7 行中英对照，轻点切换下一句双语台词
 	appUI.openProfileSubpage(profileSubpageFonts)
 	tt.Frame()
 	advanceFrames(tt, 450*time.Millisecond)
 	if _, ok := tt.Find(dpsThoreauOpening); !ok {
 		t.Fatalf("expected Thoreau opening quote in typography subpage")
+	}
+	if _, ok := tt.Find(dpsThoreauOpeningEN); !ok {
+		t.Fatalf("expected Thoreau English text by default in typography subpage")
 	}
 	if err := tt.Click(dpsThoreauOpening); err != nil {
 		t.Fatalf("click fonts specimen box: %v", err)
@@ -141,8 +147,8 @@ func TestDeadPoetsEasterEggsUIInteraction(t *testing.T) {
 	if appUI.fontsSpecimenIdx != 1 {
 		t.Fatalf("fontsSpecimenIdx = %d, want 1", appUI.fontsSpecimenIdx)
 	}
-	if _, ok := tt.Find(dpsThoreauOpeningEN); !ok {
-		t.Fatalf("expected Thoreau English text after tapping fonts specimen")
+	if _, ok := tt.Find(dpsFontsSpecimens[1].EN); !ok {
+		t.Fatalf("expected next bilingual English text after tapping fonts specimen")
 	}
 
 	// 5. 「关于 StillPoets」页：展示梭罗开场誓词扉页题记

@@ -195,6 +195,26 @@ func TestHeadingFallbackSpacingAndGlyph(t *testing.T) {
 	}
 }
 
+func TestUniformPoemIndentStrippedKeepingRelativeSteps(t *testing.T) {
+	files := basicFiles(`<style>p{margin-top:0;text-indent:4em}.step{text-indent:6em}</style>
+ <h1>苦闷和流浪</h1>
+ <p>你说，阿加特，你的心可曾高飞，</p>
+ <p>远离这丑恶城市的黑色海洋，</p>
+ <p class="step">朝着另一个海洋，迸射着光辉，</p>`)
+	result := parse(t, files)
+	if len(result.Book.Poems) != 1 {
+		t.Fatalf("poems: %+v", result.Book.Poems)
+	}
+	want := []domain.Stanza{{Lines: []string{
+		"你说，阿加特，你的心可曾高飞，",
+		"远离这丑恶城市的黑色海洋，",
+		"　　朝着另一个海洋，迸射着光辉，",
+	}}}
+	if !reflect.DeepEqual(result.Book.Poems[0].Stanzas, want) {
+		t.Fatalf("uniform indent stanzas: %#v, want %#v", result.Book.Poems[0].Stanzas, want)
+	}
+}
+
 func TestHTMLWhitespaceAndPreformattedVerse(t *testing.T) {
 	result := parse(t, basicFiles("<h1>诗</h1><p>首行\n  续文<br/>　下一行</p><pre>  保留两格\n\\t符号\n\t保留制表符\n\n下一节</pre>"))
 	p := result.Book.Poems[0]

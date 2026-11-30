@@ -400,7 +400,7 @@ func (a *AppUI) renderTypographyFontChip(c *ui.Context, pal theme.Palette, item 
 }
 
 func (a *AppUI) renderFontSpecimen(c *ui.Context, pal theme.Palette, poetryFont, curFontName string, curWeight int) {
-	// 1. 实时诗句标本预览卡（默认梭罗 7 行开场誓词；轻点切换中英对照台词试字体）
+	// 1. 实时诗句标本预览卡（默认梭罗 7 行中英对照开场誓词；轻点切换其他双语台词试字体）
 	spec := fontsPreviewSpecimen(a.fontsSpecimenIdx)
 	ui.Column(c.Key("fonts-specimen-card")).
 		FillWidth().
@@ -412,7 +412,7 @@ func (a *AppUI) renderFontSpecimen(c *ui.Context, pal theme.Palette, poetryFont,
 		Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "实时排版预览").FontSize(11).TextColor(pal.TextMuted).Grow(1)
-				hint := "轻点切换中英对照"
+				hint := "轻点换一句"
 				if spec.ShowOrigin {
 					hint = dpsWeltonFootprint
 				}

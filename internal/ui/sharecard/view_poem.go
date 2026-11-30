@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"stillpoets/internal/domain"
 	"stillpoets/internal/ui/theme"
 )
 
@@ -37,8 +38,21 @@ func renderPoemHeader(c *ui.Context, data CardData, pal CardPalette, poetryFont 
 	})
 }
 
+type shareCardVerseStyle struct {
+	pal        CardPalette
+	poetryFont string
+	weight     int
+	baseEm     float32
+}
+
 func renderPoemVerses(c *ui.Context, data CardData, pal CardPalette, poetryFont string, weight int) {
-	// 完整诗节正文
+	// 完整诗节正文（同样扣除整诗公共基线缩进，避免旧诗集统一左偏与孤字折行）
+	style := shareCardVerseStyle{
+		pal:        pal,
+		poetryFont: poetryFont,
+		weight:     weight,
+		baseEm:     domain.PoemCommonIndentEm(data.Stanzas),
+	}
 	ui.Column(c.Key("sc-poem-stanzas")).FillWidth().Gap(14).Padding(4, 0, 2, 0).Children(func() {
 		if len(data.Stanzas) == 0 && strings.TrimSpace(data.QuoteText) != "" {
 			ui.Text(c, strings.TrimSpace(data.QuoteText)).
@@ -46,21 +60,51 @@ func renderPoemVerses(c *ui.Context, data CardData, pal CardPalette, poetryFont 
 			return
 		}
 		for si, stanza := range data.Stanzas {
-			lines := make([]string, 0, len(stanza.Lines))
-			for _, line := range stanza.Lines {
-				if trimmed := strings.TrimRight(line, " \t"); trimmed != "" {
-					lines = append(lines, trimmed)
-				}
+			renderShareCardStanza(c, si, stanza.Lines, style)
+		}
+	})
+}
+
+func renderShareCardStanza(c *ui.Context, si int, rawLines []string, style shareCardVerseStyle) {
+	type cardLine struct {
+		body  string
+		relEm float32
+	}
+	lines := make([]cardLine, 0, len(rawLines))
+	hasIndent := false
+	for _, raw := range rawLines {
+		rawEm, body := domain.MeasureLeadingIndentEm(raw)
+		if body == "" {
+			continue
+		}
+		relEm := min(domain.MaxRelativePoemIndentEm, max(float32(0), rawEm-style.baseEm))
+		if relEm > 0 {
+			hasIndent = true
+		}
+		lines = append(lines, cardLine{body: body, relEm: relEm})
+	}
+	if len(lines) == 0 {
+		return
+	}
+	if !hasIndent {
+		plain := make([]string, len(lines))
+		for i, l := range lines {
+			plain[i] = l.body
+		}
+		ui.Text(c.Key(fmt.Sprintf("sc-stanza-%d", si)), strings.Join(plain, "\n")).
+			Font(style.poetryFont).FontSize(15.2).FontWeight(style.weight).LineHeight(1.86).TextColor(style.pal.TextPrimary)
+		return
+	}
+	ui.Column(c.Key(fmt.Sprintf("sc-stanza-%d", si))).FillWidth().Gap(2).Children(func() {
+		for li, l := range lines {
+			box := ui.Box(c.Key(fmt.Sprintf("sc-stanza-%d-%d", si, li))).FillWidth()
+			if l.relEm > 0 {
+				box.Padding(0, 0, 0, l.relEm*15.2)
 			}
-			if len(lines) == 0 {
-				continue
-			}
-			ui.Text(c.Key(fmt.Sprintf("sc-stanza-%d", si)), strings.Join(lines, "\n")).
-				Font(poetryFont).
-				FontSize(15.2).
-				FontWeight(weight).
-				LineHeight(1.86).
-				TextColor(pal.TextPrimary)
+			box.Children(func() {
+				ui.Text(c, l.body).
+					Font(style.poetryFont).FontSize(15.2).FontWeight(style.weight).LineHeight(1.86).TextColor(style.pal.TextPrimary)
+			})
 		}
 	})
 }

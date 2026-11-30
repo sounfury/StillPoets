@@ -15,13 +15,14 @@ import (
 )
 
 type poemStanzaRenderArgs struct {
-	book       domain.Book
-	poem       domain.Poem
-	isCurrent  bool
-	poetryFont string
-	fontSize   float32
-	fontWeight int
-	lineHeight float32
+	book         domain.Book
+	poem         domain.Poem
+	isCurrent    bool
+	poetryFont   string
+	fontSize     float32
+	fontWeight   int
+	lineHeight   float32
+	baseIndentEm float32
 }
 
 func (a *AppUI) renderSelectionActionBar(c *ui.Context, pal theme.Palette, book domain.Book, poem domain.Poem, isTablet bool) {
@@ -125,6 +126,7 @@ func (a *AppUI) openLineContext(c *ui.Context, poemID string, stanzaIdx, lineNum
 func (a *AppUI) renderPoemStanzas(c *ui.Context, pal theme.Palette, args poemStanzaRenderArgs) {
 	var frame poemContextFrame
 	handleInteracted := false
+	args.baseIndentEm = domain.PoemCommonIndentEm(args.poem.Stanzas)
 
 	stanzaCol := ui.Column(c.Key("poem-stanzas-"+args.poem.ID)).
 		Gap(14).
@@ -229,6 +231,12 @@ func (a *AppUI) applyPoemLineBoxStyle(textBox ui.Element, pal theme.Palette, arg
 
 func (a *AppUI) renderPoemLine(c *ui.Context, pal theme.Palette, args poemStanzaRenderArgs, item poemLineItem, frame *poemContextFrame) (ui.Element, ui.Element) {
 	hasCtxSelection := a.hasActivePoemContext(args)
+	rawEm, body := domain.MeasureLeadingIndentEm(item.line)
+	if body == "" {
+		body = item.line
+	}
+	relEm := min(domain.MaxRelativePoemIndentEm, max(float32(0), rawEm-args.baseIndentEm))
+	indentW := relEm * args.fontSize
 
 	row := ui.Row(c.Key(fmt.Sprintf("ln-%d", item.lineNum))).
 		FillWidth().
@@ -244,11 +252,14 @@ func (a *AppUI) renderPoemLine(c *ui.Context, pal theme.Palette, args poemStanza
 			Padding(3, 8).
 			Radius(5).
 			Border(1, ui.Transparent)
+		if indentW > 0 {
+			textBox.Margin(0, 0, 0, indentW)
+		}
 		a.applyPoemLineBoxStyle(textBox, pal, args, item, hasCtxSelection)
 		textBox.Children(func() {
 			a.renderTextWithInlineNotes(c, pal, inlineNoteTextConfig{
 				keyPrefix:   fmt.Sprintf("ln-%d", item.lineNum),
-				text:        item.line,
+				text:        body,
 				poem:        args.poem,
 				font:        args.poetryFont,
 				fontSize:    args.fontSize,

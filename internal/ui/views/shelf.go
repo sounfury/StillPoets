@@ -264,17 +264,12 @@ func (a *AppUI) renderBooksSubTab(c *ui.Context, pal theme.Palette, isTablet boo
 		bottomPad = 24
 	}
 	ui.Column(c.Key("books-subtab")).Padding(10, 18, bottomPad, 18).Gap(14).FillWidth().Children(func() {
-		// 整理模式下收起顶部「今日重读」与「继续阅读」，让视线聚焦书架封面网格
-		if !a.shelfOrganizing {
-			// 手机单栏在首屏展示「今日重读」画册/刊物主视觉卡；平板左主栏聚焦继续阅读 + 书架网格（右栏已是实时整诗阅读区）
-			if !isTablet {
-				a.renderTodayRereadHero(c, pal)
-			}
-
-			// 轻巧单行书签条：继续阅读
-			if a.continueItem != nil {
-				a.renderContinueReading(c, pal, a.continueItem)
-			}
+		// 保持顶部「今日重读」与「继续阅读」稳定在位，长按诗集原地进入多选时不发生页面跳屏。
+		if !isTablet {
+			a.renderTodayRereadHero(c, pal)
+		}
+		if a.continueItem != nil {
+			a.renderContinueReading(c, pal, a.continueItem)
 		}
 
 		// 我的诗集 + 整理/管理分组 + 横向分组直达条

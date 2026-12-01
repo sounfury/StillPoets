@@ -3,6 +3,7 @@ package views
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,18 +28,23 @@ func (a *AppUI) clearBookCacheAsync(bookID string) {
 	}()
 }
 
-func (a *AppUI) deleteBookAsync(bookID string) {
-	if a.activeBookID == bookID {
-		a.mu.Lock()
-		a.openSeq++
-		a.activeBookID = ""
-		a.mu.Unlock()
-		a.readerMobile = false
-		a.activePoems = nil
-		a.readerEntrySource = entryMainline
-		a.peekBannerHidden = false
-		a.pendingPoemID = ""
+func (a *AppUI) resetActiveBookIfDeleted(bookIDs ...string) {
+	if !slices.Contains(bookIDs, a.activeBookID) {
+		return
 	}
+	a.mu.Lock()
+	a.openSeq++
+	a.activeBookID = ""
+	a.mu.Unlock()
+	a.readerMobile = false
+	a.activePoems = nil
+	a.readerEntrySource = entryMainline
+	a.peekBannerHidden = false
+	a.pendingPoemID = ""
+}
+
+func (a *AppUI) deleteBookAsync(bookID string) {
+	a.resetActiveBookIfDeleted(bookID)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()

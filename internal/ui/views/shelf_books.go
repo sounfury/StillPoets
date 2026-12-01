@@ -1,12 +1,17 @@
 package views
 
 import (
+	"fmt"
+
 	"github.com/egoist/mygo/ui"
 
 	"stillpoets/internal/domain"
 	"stillpoets/internal/ui/components"
 	"stillpoets/internal/ui/theme"
 )
+
+// unassignedGroupFilter 表示书架横向分组条中筛选「未分组」诗集的保留过滤值。
+const unassignedGroupFilter = "__unassigned__"
 
 func (a *AppUI) renderMyBooksHeaderActions(c *ui.Context, pal theme.Palette, books []domain.Book) {
 	if a.shelfOrganizing {
@@ -60,11 +65,19 @@ func (a *AppUI) renderMyBooksHeaderActions(c *ui.Context, pal theme.Palette, boo
 }
 
 func (a *AppUI) renderMyBooksHeader(c *ui.Context, pal theme.Palette, books []domain.Book) {
-	// 标题行：我的诗集 + 右侧轻量「管理分组」
+	// 标题行：我的诗集（整理态显示实时已选数）+ 右侧轻量操作入口
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 		title := "我的诗集"
 		if a.shelfOrganizing {
-			title = "整理诗集"
+			count := len(a.selectedShelfBookIDs())
+			switch {
+			case count > 0:
+				title = fmt.Sprintf("已选 %d 本", count)
+			case a.shelfTargetGroupID != "":
+				title = "挑选诗集"
+			default:
+				title = "选择诗集"
+			}
 		}
 		ui.Text(c, title).Font(theme.FontSerif).FontSize(16).Bold().LetterSpacing(0.3).TextColor(pal.TextPrimary).Grow(1)
 
@@ -94,10 +107,13 @@ func (a *AppUI) renderShelfTargetBanner(c *ui.Context, pal theme.Palette) {
 func (a *AppUI) renderShelfGroupTabs(c *ui.Context, pal theme.Palette) {
 	// 横向直达分组切换条（定向选入模式下暂时隐藏，锁定在全书架挑书）
 	if !(a.shelfOrganizing && a.shelfTargetGroupID != "") {
+		showUnassigned := len(a.groups) > 0 && (a.bookCountInGroup("") > 0 || a.selectedGrp == unassignedGroupFilter)
 		ui.ScrollHorizontal(c.Key("group-pills-scroll")).FillWidth().Height(28).Scrollbars(false).Children(func() {
 			ui.Row(c).Gap(18).Padding(1, 0, 3, 0).Children(func() {
-
 				a.renderShelfGroupTab(c, pal, "", "全部")
+				if showUnassigned {
+					a.renderShelfGroupTab(c, pal, unassignedGroupFilter, "未分组")
+				}
 				for _, g := range a.groups {
 					a.renderShelfGroupTab(c, pal, g.ID, g.Name)
 				}
@@ -117,19 +133,23 @@ func (a *AppUI) renderEmptyShelfGroup(c *ui.Context, pal theme.Palette) {
 		Border(1, pal.Border).
 		Children(func() {
 			msg := "这个分组里还没有诗集"
-			if a.selectedGrp == "" {
+			switch a.selectedGrp {
+			case "":
 				msg = "书架空空如也，导入一本 EPUB 诗集开始阅读吧"
+			case unassignedGroupFilter:
+				msg = "所有诗集都已归入分组"
 			}
 			ui.Text(c, msg).Font(theme.FontNote).FontSize(13).TextColor(pal.TextMuted)
 			ui.Row(c).Gap(10).Wrap().Center().Children(func() {
-				if a.selectedGrp != "" && len(a.books) > 0 {
+				isCustomGroup := a.selectedGrp != "" && a.selectedGrp != unassignedGroupFilter
+				if isCustomGroup && len(a.books) > 0 {
 					if ui.PrimaryButton(c, "从书架选入").Clicked() {
 						a.enterShelfOrganizeForGroup(a.selectedGrp)
 					}
 					if ui.Button(c, "+ 导入 EPUB 诗集").Clicked() {
 						a.triggerImportEPUB()
 					}
-				} else {
+				} else if a.selectedGrp == "" {
 					if ui.PrimaryButton(c, "+ 导入 EPUB 诗集").Clicked() {
 						a.triggerImportEPUB()
 					}
@@ -163,12 +183,12 @@ func (a *AppUI) renderShelfBook(c *ui.Context, pal theme.Palette, b domain.Book,
 		if act.Clicked || act.LongPressed {
 			a.toggleShelfBookSelected(b.ID)
 		}
-	} else {
-		if act.LongPressed {
-			a.openBookActionModal(b.ID)
-		} else if act.Clicked {
-			a.openBook(b.ID, "", nil, !isTablet)
-		}
+		return
+	}
+	if act.LongPressed {
+		a.enterShelfOrganize(b.ID)
+	} else if act.Clicked {
+		a.openBook(b.ID, "", nil, !isTablet)
 	}
 }
 

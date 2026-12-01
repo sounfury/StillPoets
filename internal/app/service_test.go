@@ -257,6 +257,59 @@ func TestClearBookCacheProtectsPendingUpload(t *testing.T) {
 	}
 }
 
+func TestBatchBookOperations(t *testing.T) {
+	ctx := t.Context()
+	svc, err := Open(ctx, t.TempDir(), NewMemorySecretStore())
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer svc.Close()
+
+	seed := func(id, title string) domain.Book {
+		b := domain.Book{ID: id, Title: title, Author: "诗人", ContentHash: "h-" + id, RawFilename: id + ".epub", PoemCount: 1}
+		sp := &domain.SPBook{
+			SchemaVersion: 1, BookID: id, Title: title, Author: "诗人", SourceFormat: "epub",
+			Poems: []domain.Poem{{ID: id + "-p1", BookID: id, OrderIndex: 0, Kind: domain.EntryKindPoem, Title: "一", Stanzas: []domain.Stanza{{Lines: []string{"夜色"}}}}},
+		}
+		if err := svc.Store().UpsertImportedBook(ctx, b, sp); err != nil {
+			t.Fatalf("UpsertImportedBook %s: %v", id, err)
+		}
+		return b
+	}
+
+	b1 := seed("batch-1", "诗集一")
+	b2 := seed("batch-2", "诗集二")
+	if err := svc.Store().UpsertPendingUpload(ctx, storage.PendingUpload{BookID: b2.ID, RawFilename: b2.RawFilename, LocalRawPath: "/tmp/b2.epub"}); err != nil {
+		t.Fatalf("UpsertPendingUpload: %v", err)
+	}
+
+	if updated, err := svc.MarkBooksFinished(ctx, []string{b1.ID, b2.ID, b1.ID}, true); err != nil || updated != 2 {
+		t.Fatalf("MarkBooksFinished = (%d, %v), want (2, nil)", updated, err)
+	}
+	p1, err := svc.GetProgress(ctx, b1.ID)
+	if err != nil || p1.Status != domain.ReadStatusFinished {
+		t.Fatalf("expected b1 finished, got %+v err=%v", p1, err)
+	}
+
+	cleared, skipped, err := svc.ClearBooksCache(ctx, []string{b1.ID, b2.ID})
+	if err != nil || cleared != 1 || skipped != 1 {
+		t.Fatalf("ClearBooksCache = (%d, %d, %v), want (1, 1, nil)", cleared, skipped, err)
+	}
+	if b1After, err := svc.GetBook(ctx, b1.ID); err != nil || b1After.LocalState != domain.LocalStateRemote {
+		t.Fatalf("expected b1 remote after clear, got %+v err=%v", b1After, err)
+	}
+	if b2After, err := svc.GetBook(ctx, b2.ID); err != nil || b2After.LocalState != domain.LocalStateDownloaded {
+		t.Fatalf("expected pending b2 kept downloaded, got %+v err=%v", b2After, err)
+	}
+
+	if deleted, err := svc.DeleteBooks(ctx, []string{b1.ID, b2.ID, ""}); err != nil || deleted != 2 {
+		t.Fatalf("DeleteBooks = (%d, %v), want (2, nil)", deleted, err)
+	}
+	if rem, err := svc.ListBooks(ctx, ""); err != nil || len(rem) != 0 {
+		t.Fatalf("expected 0 remaining books, got %d err=%v", len(rem), err)
+	}
+}
+
 func TestWidgetRefreshIntervalAndEditorialPaperTheme(t *testing.T) {
 	ctx := t.Context()
 	epubPath := findTestEPUB(t)

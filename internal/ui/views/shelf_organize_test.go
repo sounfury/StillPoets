@@ -1,6 +1,7 @@
 package views
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -58,7 +59,13 @@ func TestShelfOrganizeAndBookQuickActions(t *testing.T) {
 	appUI.shelfSubTab = components.SubTabBooks
 	appUI.reloadSync(ctx)
 
-	// 1. 空分组定向选入模式：切全书架挑书并批量收入
+	// 1. 「未分组」筛选仅展示尚未归组的诗集
+	appUI.selectedGrp = unassignedGroupFilter
+	if unassigned := appUI.filteredBooks(); len(unassigned) != 2 {
+		t.Fatalf("expected 2 unassigned books, got %d", len(unassigned))
+	}
+
+	// 2. 空分组定向选入模式：切全书架挑书并批量收入
 	appUI.enterShelfOrganizeForGroup(grpForeign.ID)
 	if !appUI.shelfOrganizing || appUI.shelfTargetGroupID != grpForeign.ID || appUI.selectedGrp != "" {
 		t.Fatalf("unexpected targeted organize state: organizing=%v target=%q grp=%q",
@@ -91,10 +98,43 @@ func TestShelfOrganizeAndBookQuickActions(t *testing.T) {
 		t.Fatalf("expected 2 books in foreign group after batch move, got %d (err=%v)", len(inForeign), err)
 	}
 
-	// 2. 切到散页子 Tab 自动退出整理态，防止残留脏状态
-	appUI.enterShelfOrganize(b1.ID)
+	// 3. 真实长按书封直接进入全局多选整理模式（不弹单书弹窗、原地不跳屏、轻点续选第二本）
+	appUI.selectedGrp = ""
+	tester := ui.NewTester(appUI.Render, 390, 844)
+	tester.Frame()
+	beforeRect, ok := tester.Find("海子诗集")
+	if !ok {
+		t.Fatalf("expected book title 海子诗集 on shelf")
+	}
+	longPressText(t, tester, "海子诗集")
+	if !appUI.shelfOrganizing || !appUI.shelfSelectedBooks[b1.ID] || appUI.showBatchGroupModal || appUI.showBatchMoreModal {
+		t.Fatalf("expected long press to enter multi-select with b1 checked and no modal, organizing=%v sel=%v",
+			appUI.shelfOrganizing, appUI.shelfSelectedBooks)
+	}
+	afterRect, ok := tester.Find("海子诗集")
+	if !ok || math.Abs(float64(afterRect.Y-beforeRect.Y)) > 4 {
+		t.Fatalf("expected shelf cover to stay in place on long press: beforeY=%.1f afterY=%.1f", beforeRect.Y, afterRect.Y)
+	}
+	if err := tester.Click("恶之花"); err != nil {
+		t.Fatalf("click second book 恶之花 in organize mode: %v", err)
+	}
+	tester.Frame()
+	if len(appUI.selectedShelfBookIDs()) != 2 {
+		t.Fatalf("expected 2 selected books after tapping second cover, got %v", appUI.selectedShelfBookIDs())
+	}
+
+	// 4. 移入分组 / 更多弹窗渲染与切 Tab 自动退出整理态
+	appUI.showBatchGroupModal = true
+	if img := ui.Render(appUI.Render, 390, 844, 1.0); img == nil {
+		t.Fatalf("batch group modal render returned nil")
+	}
+	appUI.showBatchGroupModal = false
+	appUI.showBatchMoreModal = true
+	if img := ui.Render(appUI.Render, 390, 844, 1.0); img == nil {
+		t.Fatalf("batch more modal render returned nil")
+	}
 	appUI.selectShelfSubTab(components.SubTabQuotes)
-	if appUI.shelfOrganizing || len(appUI.shelfSelectedBooks) != 0 {
-		t.Fatalf("expected switching to quotes subtab to exit organize mode")
+	if appUI.shelfOrganizing || len(appUI.shelfSelectedBooks) != 0 || appUI.showBatchMoreModal {
+		t.Fatalf("expected switching to quotes subtab to exit organize mode and close modals")
 	}
 }

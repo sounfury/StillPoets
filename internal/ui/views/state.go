@@ -299,17 +299,15 @@ type AppUI struct {
 	detailAuthorLoading bool
 	authorProfileSeq    uint64
 
-	// 书架原地批量整理模式与单本长按快捷操作
+	// 书架原地批量整理模式
 	shelfOrganizing     bool
 	shelfSelectedBooks  map[string]bool
 	shelfTargetGroupID  string
 	showBatchGroupModal bool
 	batchNewGroupName   string
 	batchGroupError     string
-	showBookActionModal bool
-	actionBookID        string
-	actionNewGroupName  string
-	actionGroupError    string
+	showBatchMoreModal  bool
+	confirmBatchDelete  bool
 
 	// 高清分享卡片预览与导出弹窗状态（统一承载单句 / 整诗 / 合辑 / 完读 / 读诗报告）
 	showShareCardModal bool

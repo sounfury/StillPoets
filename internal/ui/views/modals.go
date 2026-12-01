@@ -491,7 +491,8 @@ func (a *AppUI) renderManagedGroup(c *ui.Context, pal theme.Palette, g domain.Bo
 				a.renderGroupRename(c, g.ID)
 			} else {
 				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, g.Name).FontSize(14).Bold().TextColor(pal.TextPrimary).Grow(1)
+					ui.Text(c, g.Name).FontSize(14).Bold().TextColor(pal.TextPrimary).Grow(1).MaxLines(1)
+					ui.Textf(c, "%d 本", a.bookCountInGroup(g.ID)).Font(theme.FontMono).FontFeatures("tnum").FontSize(11).TextColor(pal.TextMuted)
 					if i > 0 && ui.Button(c, "↑").Clicked() {
 						a.moveGroupByID(g.ID, -1)
 					}

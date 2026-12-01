@@ -19,6 +19,9 @@ func (a *AppUI) enterShelfOrganize(preselectBookID string) {
 	a.shelfOrganizing = true
 	a.shelfTargetGroupID = ""
 	a.shelfSelectedBooks = map[string]bool{}
+	a.showBatchGroupModal = false
+	a.showBatchMoreModal = false
+	a.confirmBatchDelete = false
 	if preselectBookID != "" {
 		a.shelfSelectedBooks[preselectBookID] = true
 	}
@@ -27,7 +30,7 @@ func (a *AppUI) enterShelfOrganize(preselectBookID string) {
 // enterShelfOrganizeForGroup 从某个分组（尤其是空分组）直接进入全书架「定向选入」模式：
 // 切到全部书架网格看封面挑书，确认后批量收入该分组并自动返回该分组视图。
 func (a *AppUI) enterShelfOrganizeForGroup(groupID string) {
-	if groupID == "" {
+	if groupID == "" || groupID == unassignedGroupFilter {
 		a.enterShelfOrganize("")
 		return
 	}
@@ -35,6 +38,9 @@ func (a *AppUI) enterShelfOrganizeForGroup(groupID string) {
 	a.shelfTargetGroupID = groupID
 	a.selectedGrp = ""
 	a.shelfSelectedBooks = map[string]bool{}
+	a.showBatchGroupModal = false
+	a.showBatchMoreModal = false
+	a.confirmBatchDelete = false
 }
 
 func (a *AppUI) exitShelfOrganize() {
@@ -47,6 +53,8 @@ func (a *AppUI) exitShelfOrganize() {
 	a.showBatchGroupModal = false
 	a.batchNewGroupName = ""
 	a.batchGroupError = ""
+	a.showBatchMoreModal = false
+	a.confirmBatchDelete = false
 }
 
 func (a *AppUI) toggleShelfBookSelected(bookID string) {
@@ -63,19 +71,27 @@ func (a *AppUI) toggleShelfBookSelected(bookID string) {
 	}
 }
 
-func (a *AppUI) selectedShelfBookIDs() []string {
+func (a *AppUI) selectedShelfBooks() []domain.Book {
 	if len(a.shelfSelectedBooks) == 0 {
 		return nil
 	}
-	valid := make(map[string]bool, len(a.books))
+	books := make([]domain.Book, 0, len(a.shelfSelectedBooks))
 	for _, b := range a.books {
-		valid[b.ID] = true
-	}
-	ids := make([]string, 0, len(a.shelfSelectedBooks))
-	for _, b := range a.books {
-		if a.shelfSelectedBooks[b.ID] && valid[b.ID] {
-			ids = append(ids, b.ID)
+		if a.shelfSelectedBooks[b.ID] {
+			books = append(books, b)
 		}
+	}
+	return books
+}
+
+func (a *AppUI) selectedShelfBookIDs() []string {
+	books := a.selectedShelfBooks()
+	if len(books) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(books))
+	for _, b := range books {
+		ids = append(ids, b.ID)
 	}
 	return ids
 }
@@ -107,16 +123,6 @@ func (a *AppUI) toggleSelectAllFilteredBooks(books []domain.Book) {
 	}
 }
 
-func (a *AppUI) openBookActionModal(bookID string) {
-	if bookID == "" {
-		return
-	}
-	a.actionBookID = bookID
-	a.actionNewGroupName = ""
-	a.actionGroupError = ""
-	a.showBookActionModal = true
-}
-
 func (a *AppUI) groupNameByID(groupID string) string {
 	if groupID == "" {
 		return ""
@@ -139,14 +145,20 @@ func (a *AppUI) bookCountInGroup(groupID string) int {
 	return n
 }
 
-func (a *AppUI) bookByID(bookID string) (domain.Book, bool) {
-	for _, b := range a.books {
-		if b.ID == bookID {
-			return b, true
+func commonSelectedGroupID(books []domain.Book) (string, bool) {
+	if len(books) == 0 {
+		return "", false
+	}
+	first := books[0].GroupID
+	for _, b := range books[1:] {
+		if b.GroupID != first {
+			return "", false
 		}
 	}
-	return domain.Book{}, false
+	return first, true
 }
+
+// --- 异步批量操作 ---
 
 func (a *AppUI) applyBatchGroupMoveAsync(bookIDs []string, targetGroupID, targetGroupName string, switchToTarget bool) {
 	if len(bookIDs) == 0 {
@@ -173,6 +185,96 @@ func (a *AppUI) applyBatchGroupMoveAsync(bookIDs []string, targetGroupID, target
 	}()
 }
 
+func (a *AppUI) createGroupAndAssignBooksAsync(name string, bookIDs []string) {
+	moveIDs := append([]string(nil), bookIDs...)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		grp, err := a.svc.CreateGroup(ctx, name)
+		if err != nil {
+			a.showTransientToast("新建分组失败：" + err.Error())
+			return
+		}
+		if err := a.svc.SetBooksGroup(ctx, moveIDs, grp.ID); err != nil {
+			a.showTransientToast("移入分组失败：" + err.Error())
+			return
+		}
+		a.reloadSync(nil)
+		a.showTransientToast(fmt.Sprintf("已新建「%s」并收入 %d 本诗集", grp.Name, len(moveIDs)))
+	}()
+}
+
+func (a *AppUI) applyBatchFinishedAsync(bookIDs []string, finished bool) {
+	if len(bookIDs) == 0 {
+		return
+	}
+	ids := append([]string(nil), bookIDs...)
+	a.exitShelfOrganize()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		updated, err := a.svc.MarkBooksFinished(ctx, ids, finished)
+		if err != nil {
+			a.showTransientToast("更新完读状态失败：" + err.Error())
+			return
+		}
+		a.reloadSync(nil)
+		if finished {
+			a.showTransientToast(fmt.Sprintf("已将 %d 本诗集标为完读", updated))
+		} else {
+			a.showTransientToast(fmt.Sprintf("已取消 %d 本诗集的完读标记", updated))
+		}
+	}()
+}
+
+func (a *AppUI) applyBatchClearCacheAsync(bookIDs []string) {
+	if len(bookIDs) == 0 {
+		return
+	}
+	ids := append([]string(nil), bookIDs...)
+	a.exitShelfOrganize()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		cleared, skippedPending, err := a.svc.ClearBooksCache(ctx, ids)
+		if err != nil {
+			a.showTransientToast("清理缓存失败：" + err.Error())
+			return
+		}
+		a.reloadSync(nil)
+		switch {
+		case cleared > 0 && skippedPending > 0:
+			a.showTransientToast(fmt.Sprintf("已清理 %d 本离线缓存，跳过 %d 本未上传诗集", cleared, skippedPending))
+		case cleared > 0:
+			a.showTransientToast(fmt.Sprintf("已清理 %d 本诗集的离线正文", cleared))
+		case skippedPending > 0:
+			a.showTransientToast("所选诗集尚未完成云端上传，暂不可清理")
+		default:
+			a.showTransientToast("所选诗集无本地离线正文")
+		}
+	}()
+}
+
+func (a *AppUI) applyBatchDeleteBooksAsync(bookIDs []string) {
+	if len(bookIDs) == 0 {
+		return
+	}
+	ids := append([]string(nil), bookIDs...)
+	a.resetActiveBookIfDeleted(ids...)
+	a.exitShelfOrganize()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		deleted, err := a.svc.DeleteBooks(ctx, ids)
+		if err != nil {
+			a.showTransientToast("删除诗集失败：" + err.Error())
+			return
+		}
+		a.reloadSync(nil)
+		a.showTransientToast(fmt.Sprintf("已删除 %d 本诗集（相关诗歌节选已保留文字）", deleted))
+	}()
+}
+
 // --- 书架底部原地整理操作条 ---
 
 func (a *AppUI) renderShelfOrganizeBar(c *ui.Context, pal theme.Palette, isTablet bool) {
@@ -180,8 +282,6 @@ func (a *AppUI) renderShelfOrganizeBar(c *ui.Context, pal theme.Palette, isTable
 		return
 	}
 	ids := a.selectedShelfBookIDs()
-	count := len(ids)
-
 	// 手机端启用液态玻璃悬浮底栏时，为底栏胶囊留出安全间距，避免操作栏与底栏重叠
 	bottomPad := float32(10)
 	if !isTablet && a.useFloatingBottomNav() {
@@ -198,85 +298,84 @@ func (a *AppUI) renderShelfOrganizeBar(c *ui.Context, pal theme.Palette, isTable
 				Padding(10, 14, bottomPad, 14).
 				Gap(8).
 				Children(func() {
-					label := fmt.Sprintf("已选 %d 本", count)
-					if count == 0 {
-						label = "点选诗集封面"
-					}
 					if a.shelfTargetGroupID != "" {
-						targetName := a.groupNameByID(a.shelfTargetGroupID)
-						if targetName == "" {
-							a.exitShelfOrganize()
-							return
-						}
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-							ui.Text(c, label).
-								Font(theme.FontSans).FontFeatures("tnum").FontSize(12.5).TextColor(pal.TextSecondary).Grow(1)
-							if ui.Button(c, "取消").Clicked() {
-								prevTarget := a.shelfTargetGroupID
-								a.exitShelfOrganize()
-								a.selectedGrp = prevTarget
-							}
-							confirm := ui.PrimaryButton(c, fmt.Sprintf("收入「%s」", targetName)).Disabled(count == 0)
-							if count > 0 && confirm.Clicked() {
-								a.applyBatchGroupMoveAsync(ids, a.shelfTargetGroupID, targetName, true)
-							}
-						})
+						a.renderTargetGroupOrganizeBar(c, pal, ids)
 						return
 					}
-
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-						ui.Text(c, label).
-							Font(theme.FontSans).FontFeatures("tnum").FontSize(12.5).TextColor(pal.TextSecondary).Grow(1)
-						if a.selectedGrp != "" {
-							removeBtn := ui.Button(c, "移出本组").Disabled(count == 0)
-							if count > 0 && removeBtn.Clicked() {
-								a.applyBatchGroupMoveAsync(ids, "", "", false)
-							}
-						}
-						moveBtn := ui.PrimaryButton(c, "移入分组").Disabled(count == 0)
-						if count > 0 && moveBtn.Clicked() {
-							a.batchNewGroupName = ""
-							a.batchGroupError = ""
-							a.showBatchGroupModal = true
-						}
-					})
+					a.renderStandardOrganizeBar(c, ids)
 				})
 		})
+}
+
+func (a *AppUI) renderTargetGroupOrganizeBar(c *ui.Context, pal theme.Palette, ids []string) {
+	targetName := a.groupNameByID(a.shelfTargetGroupID)
+	if targetName == "" {
+		a.exitShelfOrganize()
+		return
+	}
+	count := len(ids)
+	label := fmt.Sprintf("已选 %d 本", count)
+	if count == 0 {
+		label = "点选诗集封面"
+	}
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Text(c, label).
+			Font(theme.FontSans).FontFeatures("tnum").FontSize(12.5).TextColor(pal.TextSecondary).Grow(1)
+		if ui.Button(c, "取消").Clicked() {
+			prevTarget := a.shelfTargetGroupID
+			a.exitShelfOrganize()
+			a.selectedGrp = prevTarget
+		}
+		confirm := ui.PrimaryButton(c, fmt.Sprintf("收入「%s」", targetName)).Disabled(count == 0)
+		if count > 0 && confirm.Clicked() {
+			a.applyBatchGroupMoveAsync(ids, a.shelfTargetGroupID, targetName, true)
+		}
+	})
+}
+
+func (a *AppUI) renderStandardOrganizeBar(c *ui.Context, ids []string) {
+	count := len(ids)
+	inCustomGroup := a.selectedGrp != "" && a.selectedGrp != unassignedGroupFilter
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+		moreBtn := ui.Button(c, "更多").Disabled(count == 0)
+		if count > 0 && moreBtn.Clicked() {
+			a.confirmBatchDelete = false
+			a.showBatchMoreModal = true
+		}
+
+		ui.Spacer(c)
+
+		if inCustomGroup {
+			removeBtn := ui.Button(c, "移出本组").Disabled(count == 0)
+			if count > 0 && removeBtn.Clicked() {
+				a.applyBatchGroupMoveAsync(ids, "", "", false)
+			}
+		}
+		moveBtn := ui.PrimaryButton(c, "移入分组").Disabled(count == 0)
+		if count > 0 && moveBtn.Clicked() {
+			a.batchNewGroupName = ""
+			a.batchGroupError = ""
+			a.showBatchGroupModal = true
+		}
+	})
 }
 
 // --- 弹窗入口汇总 ---
 
 func (a *AppUI) renderShelfOrganizeModals(c *ui.Context, pal theme.Palette) {
 	a.renderBatchGroupModal(c, pal)
-	a.renderBookActionModal(c, pal)
-}
-
-func (a *AppUI) createGroupAndAssignBooksAsync(name string, bookIDs []string, toastSuffix string) {
-	moveIDs := append([]string(nil), bookIDs...)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		grp, err := a.svc.CreateGroup(ctx, name)
-		if err != nil {
-			a.showTransientToast("新建分组失败：" + err.Error())
-			return
-		}
-		if err := a.svc.SetBooksGroup(ctx, moveIDs, grp.ID); err != nil {
-			a.showTransientToast("移入分组失败：" + err.Error())
-			return
-		}
-		a.reloadSync(nil)
-		a.showTransientToast(fmt.Sprintf("已新建「%s」并收入%s", grp.Name, toastSuffix))
-	}()
+	a.renderBatchMoreModal(c, pal)
 }
 
 // renderBatchGroupModal 渲染单层极简「移入分组」选择弹窗，支持一键新建分组并直接移入。
 func (a *AppUI) renderBatchGroupModal(c *ui.Context, pal theme.Palette) {
-	ids := a.selectedShelfBookIDs()
-	if len(ids) == 0 {
+	books := a.selectedShelfBooks()
+	if len(books) == 0 {
 		a.showBatchGroupModal = false
 		return
 	}
+	ids := a.selectedShelfBookIDs()
+	commonGroup, hasCommon := commonSelectedGroupID(books)
 
 	components.AnimatedDialog(c, &a.showBatchGroupModal, pal, components.DialogOptions{Key: "batch-group-pick", MaxWidth: 400, MaxHeight: 520}, func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
@@ -292,219 +391,264 @@ func (a *AppUI) renderBatchGroupModal(c *ui.Context, pal theme.Palette) {
 			}
 		})
 
-		ui.Scroll(c.Key("bg-list")).FillWidth().MaxHeight(280).Children(func() {
-			ui.Column(c).FillWidth().Gap(6).Children(func() {
-				renderOption := func(key, title, sub string, targetID, targetName string) {
-					row := ui.Row(c.Key(key)).
-						FillWidth().
-						Padding(10, 12).
-						Gap(8).
-						Radius(8).
-						Background(pal.Background).
-						Border(0.75, pal.Border).
-						AlignItems(ui.Center).
-						Cursor(ui.CursorPointer)
-					theme.ApplyPressScale(row, 0.985)
-					row.Children(func() {
-						ui.Text(c, title).Font(theme.FontSerif).FontSize(14).Bold().TextColor(pal.TextPrimary).Grow(1).MaxLines(1)
-						if sub != "" {
-							ui.Text(c, sub).Font(theme.FontMono).FontFeatures("tnum").FontSize(11).TextColor(pal.TextMuted)
-						}
-						ui.Icon(c, components.IconChevronRight).Width(13).Height(13).TextColor(pal.TextMuted)
-					})
-					if row.Clicked() {
-						a.showBatchGroupModal = false
-						a.applyBatchGroupMoveAsync(ids, targetID, targetName, false)
-					}
-				}
-
-				renderOption("bg-opt-none", "未分组", fmt.Sprintf("%d 本", a.bookCountInGroup("")), "", "")
-				for _, g := range a.groups {
-					g := g
-					renderOption("bg-opt-"+g.ID, g.Name, fmt.Sprintf("%d 本", a.bookCountInGroup(g.ID)), g.ID, g.Name)
-				}
-			})
-		})
+		a.renderBatchGroupOptions(c, pal, ids, commonGroup, hasCommon)
 
 		ui.Divider(c)
 
-		// 一步到位：新建分组并直接把选中诗集移入
-		ui.Column(c.Key("bg-create-box")).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, "新建分组并移入").Font(theme.FontSans).FontSize(12).TextColor(pal.TextSecondary)
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.TextInput(c.Key("bg-new-name"), &a.batchNewGroupName).Placeholder("如：现代诗、枕边重读").Grow(1)
-				if ui.PrimaryButton(c, "新建并移入").Clicked() {
-					name := strings.TrimSpace(a.batchNewGroupName)
-					if name == "" {
-						a.batchGroupError = "请输入分组名称"
-					} else {
-						a.batchGroupError = ""
-						a.batchNewGroupName = ""
-						a.showBatchGroupModal = false
-						a.exitShelfOrganize()
-						a.createGroupAndAssignBooksAsync(name, ids, fmt.Sprintf(" %d 本诗集", len(ids)))
-					}
-				}
+		a.renderBatchGroupCreateBox(c, pal, ids)
+	})
+}
+
+func (a *AppUI) renderBatchGroupOptions(c *ui.Context, pal theme.Palette, ids []string, commonGroup string, hasCommon bool) {
+	ui.Scroll(c.Key("bg-list")).FillWidth().MaxHeight(280).Children(func() {
+		ui.Column(c).FillWidth().Gap(6).Children(func() {
+			a.renderBatchGroupOptionRow(c, pal, batchGroupOption{
+				key: "bg-opt-none", title: "未分组",
+				count: a.bookCountInGroup(""), current: hasCommon && commonGroup == "",
+				ids: ids,
 			})
-			if a.batchGroupError != "" {
-				ui.Text(c, a.batchGroupError).FontSize(11.5).TextColor(pal.Accent)
+			for _, g := range a.groups {
+				a.renderBatchGroupOptionRow(c, pal, batchGroupOption{
+					key: "bg-opt-" + g.ID, title: g.Name,
+					count: a.bookCountInGroup(g.ID), current: hasCommon && commonGroup == g.ID,
+					targetID: g.ID, targetName: g.Name, ids: ids,
+				})
 			}
 		})
 	})
 }
 
-// renderBookActionModal 渲染长按/右键书封唤出的单本快捷操作弹窗：
-// 单层直达所属分组（含未下载的云端诗集），同时提供完读、清缓存、删除与「批量整理书架」入口。
-func (a *AppUI) renderBookActionModal(c *ui.Context, pal theme.Palette) {
-	book, ok := a.bookByID(a.actionBookID)
-	if !ok {
-		a.showBookActionModal = false
+type batchGroupOption struct {
+	key        string
+	title      string
+	count      int
+	current    bool
+	targetID   string
+	targetName string
+	ids        []string
+}
+
+func (a *AppUI) renderBatchGroupOptionRow(c *ui.Context, pal theme.Palette, opt batchGroupOption) {
+	borderClr := pal.Border
+	if opt.current {
+		borderClr = pal.Accent.Alpha(0.65)
+	}
+	row := ui.Row(c.Key(opt.key)).
+		FillWidth().
+		Padding(10, 12).
+		Gap(8).
+		Radius(8).
+		Background(pal.Background).
+		Border(0.75, borderClr).
+		AlignItems(ui.Center).
+		Cursor(ui.CursorPointer)
+	theme.ApplyPressScale(row, 0.985)
+	row.Children(func() {
+		ui.Text(c, opt.title).Font(theme.FontSerif).FontSize(14).Bold().TextColor(pal.TextPrimary).Grow(1).MaxLines(1)
+		if opt.current {
+			ui.Text(c, "当前").Font(theme.FontSans).FontSize(11).TextColor(pal.Accent)
+		}
+		ui.Textf(c, "%d 本", opt.count).Font(theme.FontMono).FontFeatures("tnum").FontSize(11).TextColor(pal.TextMuted)
+		ui.Icon(c, components.IconChevronRight).Width(13).Height(13).TextColor(pal.TextMuted)
+	})
+	if row.Clicked() {
+		a.showBatchGroupModal = false
+		if !opt.current {
+			a.applyBatchGroupMoveAsync(opt.ids, opt.targetID, opt.targetName, false)
+		}
+	}
+}
+
+func (a *AppUI) renderBatchGroupCreateBox(c *ui.Context, pal theme.Palette, ids []string) {
+	ui.Column(c.Key("bg-create-box")).FillWidth().Gap(6).Children(func() {
+		ui.Text(c, "新建分组并移入").Font(theme.FontSans).FontSize(12).TextColor(pal.TextSecondary)
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.TextInput(c.Key("bg-new-name"), &a.batchNewGroupName).Placeholder("如：现代诗、枕边重读").Grow(1)
+			if ui.PrimaryButton(c, "新建并移入").Clicked() {
+				name := strings.TrimSpace(a.batchNewGroupName)
+				if name == "" {
+					a.batchGroupError = "请输入分组名称"
+				} else {
+					a.batchGroupError = ""
+					a.batchNewGroupName = ""
+					a.showBatchGroupModal = false
+					a.exitShelfOrganize()
+					a.createGroupAndAssignBooksAsync(name, ids)
+				}
+			}
+		})
+		if a.batchGroupError != "" {
+			ui.Text(c, a.batchGroupError).FontSize(11.5).TextColor(pal.Accent)
+		}
+	})
+}
+
+// renderBatchMoreModal 渲染多选整理模式「更多」操作弹窗，统一承接单本及批量的完读、清缓存与删除。
+func (a *AppUI) renderBatchMoreModal(c *ui.Context, pal theme.Palette) {
+	books := a.selectedShelfBooks()
+	if len(books) == 0 {
+		a.showBatchMoreModal = false
+		a.confirmBatchDelete = false
 		return
 	}
-	prog := a.progressMap[book.ID]
-	isFinished := prog.Status == domain.ReadStatusFinished
-	isDownloaded := book.LocalState == domain.LocalStateDownloaded
+	ids := a.selectedShelfBookIDs()
+	allFinished, downloadedCount := a.batchSelectionSummary(books)
 
-	components.AnimatedDialog(c, &a.showBookActionModal, pal, components.DialogOptions{Key: "book-quick-actions", MaxWidth: 420, MaxHeight: 560}, func() {
-		a.renderBookActionHeader(c, pal, book, isDownloaded)
-
-		ui.Divider(c)
-
-		a.renderBookActionGroups(c, pal, book)
+	components.AnimatedDialog(c, &a.showBatchMoreModal, pal, components.DialogOptions{Key: "batch-book-more", MaxWidth: 400, MaxHeight: 500}, func() {
+		a.renderBatchMoreHeader(c, pal, books, downloadedCount)
 
 		ui.Divider(c)
 
-		a.renderBookManagementActions(c, book, isFinished, isDownloaded)
+		a.renderBatchMoreActions(c, pal, ids, allFinished, downloadedCount)
 	})
 }
 
-func (a *AppUI) renderBookActionHeader(c *ui.Context, pal theme.Palette, book domain.Book, isDownloaded bool) {
-	// 顶部书封缩略图 + 书名/作者 + 离线状态
-	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Start).Children(func() {
-		components.BookCoverThumbnail(c, "ba-thumb-"+book.ID, book.ID, a.coverImageFor(book), pal)
-		ui.Column(c).Grow(1).Gap(3).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, book.Title).Font(theme.FontSerif).FontSize(16.5).Bold().TextColor(pal.TextPrimary).Grow(1).MaxLines(2)
-				closeBtn := ui.Box(c.Key("ba-close")).Padding(4).Cursor(ui.CursorPointer)
-				theme.ApplyPressScale(closeBtn, 0.90)
-				closeBtn.Children(func() {
-					ui.Icon(c, components.IconClose).Width(16).Height(16).TextColor(pal.TextMuted)
+func (a *AppUI) batchSelectionSummary(books []domain.Book) (allFinished bool, downloadedCount int) {
+	allFinished = len(books) > 0
+	for _, b := range books {
+		if a.progressMap[b.ID].Status != domain.ReadStatusFinished {
+			allFinished = false
+		}
+		if b.LocalState == domain.LocalStateDownloaded {
+			downloadedCount++
+		}
+	}
+	return allFinished, downloadedCount
+}
+
+func (a *AppUI) renderBatchMoreHeader(c *ui.Context, pal theme.Palette, books []domain.Book, downloadedCount int) {
+	closeBtn := func() {
+		btn := ui.Box(c.Key("bm-close")).Padding(4).Cursor(ui.CursorPointer)
+		theme.ApplyPressScale(btn, 0.90)
+		btn.Children(func() {
+			ui.Icon(c, components.IconClose).Width(16).Height(16).TextColor(pal.TextMuted)
+		})
+		if btn.Clicked() {
+			a.showBatchMoreModal = false
+			a.confirmBatchDelete = false
+		}
+	}
+
+	if len(books) == 1 {
+		book := books[0]
+		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Start).Children(func() {
+			components.BookCoverThumbnail(c, "bm-thumb-"+book.ID, book.ID, a.coverImageFor(book), pal)
+			ui.Column(c).Grow(1).Gap(3).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+					ui.Text(c, book.Title).Font(theme.FontSerif).FontSize(16).Bold().TextColor(pal.TextPrimary).Grow(1).MaxLines(2)
+					closeBtn()
 				})
-				if closeBtn.Clicked() {
-					a.showBookActionModal = false
+				meta := singleBookActionMeta(book)
+				if meta != "" {
+					ui.Text(c, meta).Font(theme.FontNote).FontSize(12).TextColor(pal.TextMuted).MaxLines(1)
 				}
 			})
-			meta := strings.TrimSpace(book.Author)
-			if book.PoemCount > 0 {
-				if meta != "" {
-					meta += " · "
-				}
-				meta += fmt.Sprintf("%d 首", book.PoemCount)
-			}
-			if !isDownloaded {
-				if meta != "" {
-					meta += " · "
-				}
-				meta += "云端按需下载"
-			}
-			if meta != "" {
-				ui.Text(c, meta).Font(theme.FontNote).FontSize(12).TextColor(pal.TextMuted).MaxLines(1)
-			}
 		})
-	})
-}
-
-func (a *AppUI) renderBookActionGroups(c *ui.Context, pal theme.Palette, book domain.Book) {
-	// 所属分组（单层胶囊直达，点一下立即归类）
-	ui.Column(c.Key("ba-groups")).FillWidth().Gap(8).Children(func() {
-		ui.Text(c, "所属分组").Font(theme.FontSerif).FontSize(13.5).Bold().TextColor(pal.TextSecondary)
-		ui.Row(c.Key("ba-group-chips")).FillWidth().Gap(7).Wrap().Children(func() {
-			a.renderBookActionGroupChip(c, pal, book, "", "未分组")
-			for _, g := range a.groups {
-				a.renderBookActionGroupChip(c, pal, book, g.ID, g.Name)
-			}
-		})
-
-		// 快捷新建分组并直接归入本书
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Padding(2, 0, 0, 0).Children(func() {
-			ui.TextInput(c.Key("ba-new-grp"), &a.actionNewGroupName).Placeholder("+ 新建分组并移入本书").Grow(1)
-			if ui.Button(c, "新建").Clicked() {
-				name := strings.TrimSpace(a.actionNewGroupName)
-				if name == "" {
-					a.actionGroupError = "分组名称不能为空"
-				} else {
-					a.actionGroupError = ""
-					a.actionNewGroupName = ""
-					a.createGroupAndAssignBooksAsync(name, []string{book.ID}, fmt.Sprintf("《%s》", book.Title))
-				}
-			}
-		})
-		if a.actionGroupError != "" {
-			ui.Text(c, a.actionGroupError).FontSize(11.5).TextColor(pal.Accent)
-		}
-	})
-}
-
-func (a *AppUI) renderBookManagementActions(c *ui.Context, book domain.Book, isFinished, isDownloaded bool) {
-	// 常用管理操作（标为完读 / 清理缓存 / 删除 / 批量整理）
-	ui.Row(c.Key("ba-actions")).FillWidth().Gap(8).Wrap().Children(func() {
-		finLabel := "标为已完读"
-		if isFinished {
-			finLabel = "已完读 ✓"
-		}
-		if ui.Button(c, finLabel).Clicked() {
-			a.toggleBookFinishedAsync(book.ID, book.Title, !isFinished)
-		}
-		if isDownloaded && ui.Button(c, "清理离线正文").Clicked() {
-			a.showBookActionModal = false
-			a.clearBookCacheAsync(book.ID)
-		}
-		if ui.Button(c, "批量整理书架").Clicked() {
-			a.showBookActionModal = false
-			a.enterShelfOrganize(book.ID)
-		}
-		if ui.Button(c, "删除诗集").Clicked() {
-			a.showBookActionModal = false
-			a.deleteBookAsync(book.ID)
-		}
-	})
-}
-
-func (a *AppUI) renderBookActionGroupChip(c *ui.Context, pal theme.Palette, book domain.Book, gid, label string) {
-	active := book.GroupID == gid
-	bg, fg, bd := pal.Background, pal.TextSecondary, pal.Border
-	if active {
-		bg, fg, bd = pal.Accent, pal.AccentText, pal.Accent
+		return
 	}
-	chip := ui.Box(c.Key("ba-grp-"+gid)).
-		Padding(5, 11).
-		Radius(999).
-		Background(bg).
-		Border(1, bd).
-		Cursor(ui.CursorPointer).
-		Transition(theme.ColorTransition())
-	theme.ApplyPressScale(chip, 0.95)
-	chip.Children(func() {
-		txt := ui.Text(c, label).Font(theme.FontSans).FontSize(12).TextColor(fg)
-		if active {
-			txt.Bold()
-		}
+
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Grow(1).Gap(2).Children(func() {
+			ui.Textf(c, "已选 %d 本诗集", len(books)).Font(theme.FontSerif).FontSize(16.5).Bold().TextColor(pal.TextPrimary)
+			ui.Textf(c, "其中 %d 本已下载离线正文", downloadedCount).Font(theme.FontNote).FontSize(12).TextColor(pal.TextMuted)
+		})
+		closeBtn()
 	})
-	if chip.Clicked() && !active {
-		targetID, targetLabel := gid, label
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			if err := a.svc.SetBookGroup(ctx, book.ID, targetID); err != nil {
-				a.showTransientToast("更新分组失败：" + err.Error())
-				return
-			}
-			a.reloadSync(nil)
-			if targetID == "" {
-				a.showTransientToast(fmt.Sprintf("已将《%s》移回未分组", book.Title))
-			} else {
-				a.showTransientToast(fmt.Sprintf("已将《%s》收入「%s」", book.Title, targetLabel))
-			}
-		}()
+}
+
+func singleBookActionMeta(book domain.Book) string {
+	parts := make([]string, 0, 3)
+	if author := strings.TrimSpace(book.Author); author != "" {
+		parts = append(parts, author)
 	}
+	if book.PoemCount > 0 {
+		parts = append(parts, fmt.Sprintf("%d 首", book.PoemCount))
+	}
+	if book.LocalState != domain.LocalStateDownloaded {
+		parts = append(parts, "云端按需下载")
+	}
+	return strings.Join(parts, " · ")
+}
+
+type batchMoreAction struct {
+	key      string
+	title    string
+	desc     string
+	titleClr ui.Color
+	onClick  func()
+}
+
+func (a *AppUI) renderBatchMoreActions(c *ui.Context, pal theme.Palette, ids []string, allFinished bool, downloadedCount int) {
+	ui.Column(c.Key("bm-actions")).FillWidth().Gap(8).Children(func() {
+		finTitle, finDesc := "标为已完读", "将所选诗集计入完读诗集墙"
+		if allFinished {
+			finTitle, finDesc = "取消已完读", "恢复所选诗集的在读状态"
+		}
+		a.renderBatchMoreRow(c, pal, batchMoreAction{
+			key: "bm-finish", title: finTitle, desc: finDesc, titleClr: pal.TextPrimary,
+			onClick: func() { a.applyBatchFinishedAsync(ids, !allFinished) },
+		})
+
+		if downloadedCount > 0 {
+			a.renderBatchMoreRow(c, pal, batchMoreAction{
+				key: "bm-clear", title: "清理离线正文",
+				desc:     fmt.Sprintf("释放 %d 本诗集的本地离线正文，保留云端元数据", downloadedCount),
+				titleClr: pal.TextPrimary,
+				onClick:  func() { a.applyBatchClearCacheAsync(ids) },
+			})
+		}
+
+		if a.confirmBatchDelete {
+			a.renderBatchDeleteConfirm(c, pal, ids)
+			return
+		}
+		a.renderBatchMoreRow(c, pal, batchMoreAction{
+			key: "bm-del", title: "删除诗集",
+			desc: "从书架移除所选诗集（保留已摘录散页文字）", titleClr: pal.Accent,
+			onClick: func() { a.confirmBatchDelete = true },
+		})
+	})
+}
+
+func (a *AppUI) renderBatchMoreRow(c *ui.Context, pal theme.Palette, act batchMoreAction) {
+	row := ui.Column(c.Key(act.key)).
+		FillWidth().
+		Padding(11, 13).
+		Gap(3).
+		Radius(9).
+		Background(pal.Background).
+		Border(0.75, pal.Border).
+		Cursor(ui.CursorPointer)
+	theme.ApplyPressScale(row, 0.985)
+	row.Children(func() {
+		ui.Text(c, act.title).Font(theme.FontSans).FontSize(13.5).Bold().TextColor(act.titleClr)
+		ui.Text(c, act.desc).Font(theme.FontNote).FontSize(11.5).TextColor(pal.TextMuted)
+	})
+	if row.Clicked() {
+		act.onClick()
+	}
+}
+
+func (a *AppUI) renderBatchDeleteConfirm(c *ui.Context, pal theme.Palette, ids []string) {
+	ui.Column(c.Key("bm-del-confirm")).
+		FillWidth().
+		Padding(11, 13).
+		Gap(8).
+		Radius(9).
+		Background(pal.SurfaceMuted).
+		Border(1, pal.Accent.Alpha(0.55)).
+		Children(func() {
+			ui.Textf(c, "确认删除这 %d 本诗集？", len(ids)).
+				Font(theme.FontSans).FontSize(13).Bold().TextColor(pal.Accent)
+			ui.Text(c, "已收藏的散页文字会保留；网盘原件可在桌面管理台或回收流程处理。").
+				Font(theme.FontNote).FontSize(11.5).TextColor(pal.TextSecondary)
+			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
+				if ui.Button(c, "取消").Clicked() {
+					a.confirmBatchDelete = false
+				}
+				if ui.PrimaryButton(c, "确认删除").Clicked() {
+					a.applyBatchDeleteBooksAsync(ids)
+				}
+			})
+		})
 }

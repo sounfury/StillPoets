@@ -55,6 +55,9 @@ func (a *AppUI) openBookWithSource(bookID, poemID string, highlightRanges []app.
 
 // openBookLocked 必须在 UI 线程上调用（来自点击事件或 dispatchUI 闭包），通过单调递增 openSeq 彻底消除切书乱序与串书污染（P0-2）。
 func (a *AppUI) openBookLocked(bookID, poemID string, highlightRanges []app.LineRange, enterMobileReader bool, deeplinkURL string, source readerEntrySource) {
+	if enterMobileReader {
+		a.exitShelfOrganize()
+	}
 	a.mu.Lock()
 	a.openSeq++
 	reqSeq := a.openSeq
@@ -279,6 +282,9 @@ func (a *AppUI) triggerImportEPUB() {
 	}
 	a.showAddModal = false
 	groupID := a.selectedGrp
+	if groupID == unassignedGroupFilter {
+		groupID = ""
+	}
 	a.mu.Lock()
 	startSeq := a.openSeq
 	a.mu.Unlock()
@@ -342,8 +348,12 @@ func (a *AppUI) triggerImportFont() {
 }
 
 func (a *AppUI) activeBook() (domain.Book, bool) {
+	return a.bookByID(a.activeBookID)
+}
+
+func (a *AppUI) bookByID(bookID string) (domain.Book, bool) {
 	for _, b := range a.books {
-		if b.ID == a.activeBookID {
+		if b.ID == bookID {
 			return b, true
 		}
 	}
@@ -354,9 +364,13 @@ func (a *AppUI) filteredBooks() []domain.Book {
 	if a.selectedGrp == "" {
 		return a.books
 	}
+	targetGroup := a.selectedGrp
+	if targetGroup == unassignedGroupFilter {
+		targetGroup = ""
+	}
 	out := make([]domain.Book, 0, len(a.books))
 	for _, b := range a.books {
-		if b.GroupID == a.selectedGrp {
+		if b.GroupID == targetGroup {
 			out = append(out, b)
 		}
 	}

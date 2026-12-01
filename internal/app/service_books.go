@@ -234,36 +234,79 @@ func (s *Service) ClearBookCache(ctx context.Context, bookID string) error {
 	return nil
 }
 
-func (s *Service) ClearAllBookCaches(ctx context.Context) (int, error) {
-	books, err := s.store.ListBooks(ctx, "")
-	if err != nil {
-		return 0, err
-	}
-	// 仅清理已完成上传（不在 pending_uploads 中）的离线正文缓存，防止尚未同步的新导诗集丢正文。
+func (s *Service) pendingUploadBookIDs(ctx context.Context) (map[string]struct{}, error) {
 	pendingList, err := s.store.ListPendingUploads(ctx)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	pendingSet := make(map[string]struct{}, len(pendingList))
 	for _, p := range pendingList {
 		pendingSet[p.BookID] = struct{}{}
 	}
-	cleared := 0
+	return pendingSet, nil
+}
+
+func (s *Service) clearDownloadedBookCaches(ctx context.Context, books []domain.Book) (int, int, error) {
+	pendingSet, err := s.pendingUploadBookIDs(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	cleared, skippedPending := 0, 0
 	for _, b := range books {
 		if b.LocalState != domain.LocalStateDownloaded {
 			continue
 		}
 		if _, isPending := pendingSet[b.ID]; isPending {
+			skippedPending++
 			continue
 		}
 		if err := s.store.ClearBookCache(ctx, b.ID); err != nil {
-			return cleared, err
+			return cleared, skippedPending, err
 		}
 		cleared++
 	}
-	_, _ = s.RebuildWidgetTimeline(ctx)
-	s.notifyDataChanged()
-	return cleared, nil
+	if cleared > 0 {
+		_, _ = s.RebuildWidgetTimeline(ctx)
+		s.notifyDataChanged()
+	}
+	return cleared, skippedPending, nil
+}
+
+func (s *Service) ClearAllBookCaches(ctx context.Context) (int, error) {
+	books, err := s.store.ListBooks(ctx, "")
+	if err != nil {
+		return 0, err
+	}
+	cleared, _, err := s.clearDownloadedBookCaches(ctx, books)
+	return cleared, err
+}
+
+func dedupeBookIDs(bookIDs []string) []string {
+	out := make([]string, 0, len(bookIDs))
+	seen := make(map[string]struct{}, len(bookIDs))
+	for _, id := range bookIDs {
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
+}
+
+// ClearBooksCache 批量清理指定诗集的离线正文缓存，自动跳过尚未完成云端上传的诗集。
+func (s *Service) ClearBooksCache(ctx context.Context, bookIDs []string) (int, int, error) {
+	ids := dedupeBookIDs(bookIDs)
+	books := make([]domain.Book, 0, len(ids))
+	for _, id := range ids {
+		if b, err := s.store.GetBook(ctx, id); err == nil {
+			books = append(books, b)
+		}
+	}
+	return s.clearDownloadedBookCaches(ctx, books)
 }
 
 func (s *Service) DeleteBook(ctx context.Context, bookID string) error {
@@ -276,6 +319,41 @@ func (s *Service) DeleteBook(ctx context.Context, bookID string) error {
 	s.notifyDataChanged()
 	s.scheduleDebouncedSync()
 	return nil
+}
+
+// DeleteBooks 批量删除多本诗集，结束后仅重建一次小组件时间线并触发一次防抖同步。
+func (s *Service) DeleteBooks(ctx context.Context, bookIDs []string) (int, error) {
+	deleted := 0
+	for _, id := range dedupeBookIDs(bookIDs) {
+		if err := s.store.DeleteBook(ctx, id); err != nil {
+			return deleted, err
+		}
+		_ = s.store.DeletePendingUpload(ctx, id)
+		s.removeLocalBookCacheFiles(id)
+		deleted++
+	}
+	if deleted > 0 {
+		_, _ = s.RebuildWidgetTimeline(ctx)
+		s.notifyDataChanged()
+		s.scheduleDebouncedSync()
+	}
+	return deleted, nil
+}
+
+// MarkBooksFinished 批量标记或取消多本诗集的已完读状态，统一触发一次刷新与防抖同步。
+func (s *Service) MarkBooksFinished(ctx context.Context, bookIDs []string, finished bool) (int, error) {
+	updated := 0
+	for _, id := range dedupeBookIDs(bookIDs) {
+		if _, err := s.store.MarkBookFinished(ctx, id, finished); err != nil {
+			return updated, err
+		}
+		updated++
+	}
+	if updated > 0 {
+		s.notifyDataChanged()
+		s.scheduleDebouncedSync()
+	}
+	return updated, nil
 }
 
 func (s *Service) removeLocalBookCacheFiles(bookID string) {

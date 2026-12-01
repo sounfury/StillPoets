@@ -60,7 +60,10 @@
 ## 5. 协作约定与质量门禁
 
 - 回复默认使用简体中文，代码、命令、路径与符号名保留原样。
-- 涉及 `internal/domain`、`internal/parser`、`internal/storage`、`internal/sync`、`internal/app` 或 `scripts/` 核心逻辑变更时，优先补充并运行对应单元测试验证边界条件。
+- **单元测试原则（克制、高信噪比，避免测试臃肿与脆性）**：
+  - **优先补测核心逻辑层**：涉及 `internal/domain`、`internal/parser`、`internal/storage`、`internal/sync`、`internal/app` 或 `scripts/` 的数据不变量、解析边界、合并代数律、安全校验与状态迁移时，补充并运行对应单测；修复复杂回归 Bug 时补一条精准回归用例。
+  - **UI 视图层（`internal/ui/views/`）只测关键交互契约**：仅对复杂状态机、手势冲突、进度保护、跨页联动或真实布局回归编写代表性用例，优先复用已有测试文件，不按功能碎片不断新建 `*_test.go`。
+  - **明确不写的测试**：不写锁死具体文案/颜色/间距/透明度/配色比例等设计常量的脆性断言；不为 `min`/`clamp`/简单 getter/字符串拼接等一眼可见的小函数单独写单测；不写无行为断言的重复 2× 全屏截图/导图式渲染循环（烟雾渲染统一用 1× 即可）。
 - 改动代码须遵守项目 **Woodpecker 8 项质量门禁**（推送即触发）：
   - Go 源码（`quality/go-quality.json`，`main.go` / `internal` / `modules`，排除 `*_test.go` 与 `*_native.go`）：单文件 **≤ 800 行**、圈复杂度 **≤ 15**、认知复杂度 **≤ 20**、嵌套深度 **≤ 4**、参数个数 **≤ 6**、**零死代码**。
   - 全仓重复代码（`quality/jscpd.json`）：`minLines: 8`、`minTokens: 70`、**0% 重复率**。

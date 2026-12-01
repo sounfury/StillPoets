@@ -254,9 +254,9 @@ type AppUI struct {
 	exportLogStatus    string
 
 	// 阅读器与双入口手势分页状态
-	poemPager          horizontalPagerState
-	shelfPager         horizontalPagerState
-	shelfDragging      bool
+	poemPager           horizontalPagerState
+	shelfPager          horizontalPagerState
+	shelfDragging       bool
 	phoneQuotesScroll   ui.ScrollState
 	tabletQuotesScroll  ui.ScrollState
 	shelfBooksRefresh   ui.RefreshState
@@ -285,6 +285,9 @@ type AppUI struct {
 	statsSelectedDate   string
 	statsDayEvents      []storage.ReadingEventItem
 	statsDayLoading     bool
+	statsDayLimit       int
+	statsFinishedLimit  int
+	statsReadingLimit   int
 	statsSeq            uint64
 	statsDaySeq         uint64
 	statsHeatmapScroll  ui.ScrollState

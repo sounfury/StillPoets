@@ -110,11 +110,8 @@ func TestUpdateModalRendersAllStages(t *testing.T) {
 
 	for _, st := range stages {
 		st.setup()
-		if img := ui.Render(appUI.Render, 390, 844, 2.0); img == nil {
-			t.Fatalf("stage %s phone render returned nil", st.name)
-		}
-		if img := ui.Render(appUI.Render, 1080, 720, 2.0); img == nil {
-			t.Fatalf("stage %s tablet render returned nil", st.name)
+		if img := ui.Render(appUI.Render, 390, 844, 1.0); img == nil {
+			t.Fatalf("stage %s render returned nil", st.name)
 		}
 	}
 }

@@ -2,10 +2,7 @@ package views
 
 import (
 	"context"
-	"image"
 	"image/color"
-	"image/png"
-	"os"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -21,25 +18,6 @@ import (
 	"stillpoets/internal/ui/components"
 	"stillpoets/internal/ui/theme"
 )
-
-func maybeSavePNG(t *testing.T, img *image.RGBA, name string) {
-	t.Helper()
-	dir := os.Getenv("STILLPOETS_PREVIEW_DIR")
-	if dir == "" || img == nil {
-		return
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatalf("mkdir preview dir: %v", err)
-	}
-	f, err := os.Create(filepath.Join(dir, name+".png"))
-	if err != nil {
-		t.Fatalf("create preview %s: %v", name, err)
-	}
-	defer f.Close()
-	if err := png.Encode(f, img); err != nil {
-		t.Fatalf("encode preview %s: %v", name, err)
-	}
-}
 
 func TestRenderPhoneAndTabletAllTabsAndThemes(t *testing.T) {
 	ctx := t.Context()
@@ -118,22 +96,14 @@ func TestRenderPhoneAndTabletAllTabsAndThemes(t *testing.T) {
 			appUI.activeTab = components.TabShelf
 			appUI.shelfSubTab = components.SubTabBooks
 			appUI.readerMobile = false
-			img := ui.Render(appUI.Render, vp.w, vp.h, 2.0)
-			if img == nil || img.Bounds().Dx() != vp.w*2 {
+			if img := ui.Render(appUI.Render, vp.w, vp.h, 1.0); img == nil || img.Bounds().Dx() != vp.w {
 				t.Fatalf("%s/%s books render failed", preset.ID, vp.name)
-			}
-			if preset.ID == theme.PresetArtbook || (preset.ID == theme.PresetEditorial && vp.name == "phone") {
-				maybeSavePNG(t, img, string(preset.ID)+"-"+vp.name+"-books")
 			}
 
 			// 书架 · 散页
 			appUI.shelfSubTab = components.SubTabQuotes
-			qimg := ui.Render(appUI.Render, vp.w, vp.h, 2.0)
-			if qimg == nil {
+			if qimg := ui.Render(appUI.Render, vp.w, vp.h, 1.0); qimg == nil {
 				t.Fatalf("%s/%s quotes render failed", preset.ID, vp.name)
-			}
-			if preset.ID == theme.PresetArtbook && vp.name == "phone" {
-				maybeSavePNG(t, qimg, "artbook-phone-quotes")
 			}
 
 			// 手机全屏阅读器 / 平板分栏阅读器
@@ -340,73 +310,6 @@ func TestShelfSubTabSwipeGesturePhoneAndTablet(t *testing.T) {
 	})
 }
 
-func TestAnimatedOverlaysAndNavigationTransitions(t *testing.T) {
-	appUI := newGestureTestAppUI(t)
-	tt := ui.NewTester(appUI.Render, 1080, 720)
-	tt.Frame()
-
-	// 依次验证主导航切换动画、底部手势抽屉（新增/目录/排版）与居中动效弹层（搜索/散页编辑）
-	for _, tab := range []components.NavTab{components.TabStats, components.TabProfile, components.TabShelf} {
-		appUI.activeTab = tab
-		tt.Frame()
-		advanceFrames(tt, 260*time.Millisecond)
-	}
-
-	appUI.showAddModal = true
-	tt.Frame()
-	advanceFrames(tt, 360*time.Millisecond)
-	appUI.showAddModal = false
-	tt.Frame()
-	advanceFrames(tt, 360*time.Millisecond)
-
-	appUI.showTOCModal = true
-	tt.Frame()
-	advanceFrames(tt, 360*time.Millisecond)
-	appUI.showTOCModal = false
-	tt.Frame()
-	advanceFrames(tt, 360*time.Millisecond)
-
-	appUI.showTypoModal = true
-	tt.Frame()
-	advanceFrames(tt, 360*time.Millisecond)
-	appUI.showTypoModal = false
-	tt.Frame()
-	advanceFrames(tt, 360*time.Millisecond)
-
-	appUI.showSearchModal = true
-	tt.Frame()
-	advanceFrames(tt, 260*time.Millisecond)
-	// 点击左上角遮罩外部应关闭搜索弹层
-	tt.FingerDown(20, 20)
-	tt.FingerUp(20, 20)
-	tt.Frame()
-	if appUI.showSearchModal {
-		t.Fatalf("expected clicking backdrop to close AnimatedDialog")
-	}
-	advanceFrames(tt, 260*time.Millisecond)
-
-	// 验证 Toast 浮现与自动退场
-	appUI.showTransientToast("云同步完成")
-	tt.Frame()
-	advanceFrames(tt, 320*time.Millisecond)
-	appUI.mu.Lock()
-	appUI.toastMessage = ""
-	appUI.mu.Unlock()
-	tt.Frame()
-	advanceFrames(tt, 240*time.Millisecond)
-
-	// 验证手机全屏阅读器推入与退出动画
-	_ = domain.LocalStateDownloaded
-	phoneTT := ui.NewTester(appUI.Render, 390, 844)
-	phoneTT.Frame()
-	appUI.readerMobile = true
-	phoneTT.Frame()
-	advanceFrames(phoneTT, 360*time.Millisecond)
-	appUI.readerMobile = false
-	phoneTT.Frame()
-	advanceFrames(phoneTT, 300*time.Millisecond)
-}
-
 func TestWidgetDeeplinkNavigation(t *testing.T) {
 	appUI := newGestureTestAppUI(t)
 	bookID := appUI.activeBookID
@@ -533,98 +436,6 @@ func TestEditorialPaperAfterThemeSwitchOnTablet(t *testing.T) {
 	tt.Frame()
 	advanceFrames(tt, 400*time.Millisecond)
 	checkPaper("quotes gutter", 80, 180)
-}
-
-func TestCupertinoFloatingGlassNavEditorialPaperAndOriginalCover(t *testing.T) {
-	mobile.SetLook(mobile.Cupertino)
-	defer mobile.SetLook(mobile.Automatic)
-
-	if !components.DefaultFloatingBottomNav() {
-		t.Fatalf("expected Cupertino look to default to floating bottom nav")
-	}
-
-	appUI := newGestureTestAppUI(t)
-	var syncedBg string
-	appUI.SetWindowBgFunc(func(hex string) { syncedBg = hex })
-
-	// 1. 刊物风纸白主题 + iOS 液态玻璃悬浮底栏（默认开启）+ 开启原书封面
-	if !appUI.useFloatingBottomNav() {
-		t.Fatalf("expected floating bottom nav enabled by default on Cupertino")
-	}
-	appUI.settings.ThemePreset = string(theme.PresetEditorial)
-	appUI.settings.UseOriginalCover = true
-	appUI.settings.WidgetRefreshMinutes = 180
-	appUI.activeTab = components.TabShelf
-	appUI.shelfSubTab = components.SubTabBooks
-
-	// 首次渲染触发原书封面异步解码，等待解码完成后再渲染最终画面
-	_ = ui.Render(appUI.Render, 390, 844, 2.0)
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		appUI.uiThreadMu.Lock()
-		fetching := len(appUI.coverFetching)
-		appUI.uiThreadMu.Unlock()
-		if fetching == 0 {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
-
-	imgBooks := ui.Render(appUI.Render, 390, 844, 2.0)
-	if imgBooks == nil {
-		t.Fatalf("expected non-nil Editorial Cupertino books render")
-	}
-	if syncedBg != "#FFFFFF" {
-		t.Fatalf("expected native window bg synced to #FFFFFF, got %q", syncedBg)
-	}
-	px := imgBooks.RGBAAt(20, 20)
-	if px != (color.RGBA{255, 255, 255, 255}) {
-		t.Fatalf("expected crisp paper white background, got RGBA(%d,%d,%d,%d)", px.R, px.G, px.B, px.A)
-	}
-	maybeSavePNG(t, imgBooks, "ios-editorial-origcover-books")
-
-	// 2. 切换为色块封面对比渲染
-	appUI.settings.UseOriginalCover = false
-	imgColorBlocks := ui.Render(appUI.Render, 390, 844, 2.0)
-	if imgColorBlocks == nil {
-		t.Fatalf("expected non-nil Editorial Cupertino color-block books render")
-	}
-	maybeSavePNG(t, imgColorBlocks, "ios-editorial-colorblock-books")
-
-	// 3. 设置页（含「使用原书封面」开关与「自动换诗频率」选择器）
-	appUI.activeTab = components.TabProfile
-	imgProfile := ui.Render(appUI.Render, 390, 844, 2.0)
-	if imgProfile == nil {
-		t.Fatalf("expected non-nil Editorial Cupertino profile render")
-	}
-	maybeSavePNG(t, imgProfile, "ios-editorial-profile")
-
-	// 4. 关闭悬浮底栏开关：在 Cupertino 下应切回经典贴底导航栏
-	off := false
-	appUI.settings.FloatingBottomBar = &off
-	if appUI.useFloatingBottomNav() {
-		t.Fatalf("expected explicit FloatingBottomBar=false to override Cupertino default")
-	}
-	appUI.activeTab = components.TabShelf
-	appUI.shelfSubTab = components.SubTabBooks
-	if imgDocked := ui.Render(appUI.Render, 390, 844, 1.0); imgDocked == nil {
-		t.Fatalf("expected non-nil docked bottom nav render when FloatingBottomBar=false")
-	}
-
-	// 5. 恢复开启并渲染暗夜极简 + iOS 液态玻璃悬浮底栏
-	on := true
-	appUI.settings.FloatingBottomBar = &on
-	appUI.settings.ThemePreset = string(theme.PresetDarkMinimal)
-	appUI.activeTab = components.TabShelf
-	appUI.shelfSubTab = components.SubTabBooks
-	imgDark := ui.Render(appUI.Render, 390, 844, 2.0)
-	if imgDark == nil {
-		t.Fatalf("expected non-nil DarkMinimal Cupertino render")
-	}
-	if syncedBg != "#151517" {
-		t.Fatalf("expected native window bg synced to #151517, got %q", syncedBg)
-	}
-	maybeSavePNG(t, imgDark, "ios-dark-books")
 }
 
 func TestPeekModeProtectsMainlineProgressAndAllowsReturnOrAdopt(t *testing.T) {

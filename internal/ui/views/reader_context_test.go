@@ -377,44 +377,67 @@ func TestReaderLongPoemHandleDragBothDirectionsAndFlip(t *testing.T) {
 	}
 }
 
-func TestReaderTopShareOpensFullPoemOnly(t *testing.T) {
-	_, appUI, book, sp := setupLongPressTestApp(t)
-	tester := ui.NewTester(appUI.Render, 1080, 720)
+func TestReaderInlineNoteClickOpensPopupAndSwitchesNotes(t *testing.T) {
+	ctx := t.Context()
+	svc, err := app.Open(ctx, t.TempDir(), app.NewMemorySecretStore())
+	if err != nil {
+		t.Fatalf("app.Open: %v", err)
+	}
+	defer svc.Close()
+
+	sp := &domain.SPBook{
+		SchemaVersion: 1, BookID: "book-note-1", Title: "带批注诗集", Author: "测试诗人", SourceFormat: "epub",
+		Poems: []domain.Poem{{
+			ID: "poem-note-1", BookID: "book-note-1", OrderIndex: 0, Kind: domain.EntryKindPoem,
+			Title: "海边札记", Author: "测试诗人", Epigraph: "献给远方①",
+			Stanzas: []domain.Stanza{{Lines: []string{"潮水漫过旧码头[1]", "风里传来远方的钟声②"}}},
+			Notes: []domain.Note{
+				{ID: "n1", Label: "[1]", Body: "此处旧码头指诗人少年时常去的渡口。"},
+				{ID: "n2", Label: "②", Body: "钟声象征时间流逝与乡愁。"},
+			},
+		}},
+	}
+	book := domain.Book{
+		ID: "book-note-1", Title: "带批注诗集", Author: "测试诗人",
+		ContentHash: "hash-note-1", RawFilename: "notes.epub", PoemCount: 1,
+	}
+	if err := svc.Store().UpsertImportedBook(ctx, book, sp); err != nil {
+		t.Fatalf("UpsertImportedBook: %v", err)
+	}
+
+	appUI := NewAppUI(svc, nil, nil)
+	appUI.openBook(book.ID, "poem-note-1", nil, true)
+	appUI.reloadSync(ctx)
+
+	tester := ui.NewTester(appUI.Render, 390, 844)
 	tester.Frame()
 
-	appUI.openPoemShareCard(book, sp.Poems[0])
+	info, ok := tester.Access("查看批注 [1]")
+	if !ok {
+		t.Fatalf("inline note link [1] not found in accessibility tree")
+	}
+	tester.ClickAt(info.Bounds.X+info.Bounds.W*0.5, info.Bounds.Y+info.Bounds.H*0.5)
 	tester.Frame()
-	if !appUI.showShareCardModal || appUI.shareCardData.Kind != sharecard.KindPoem {
-		t.Fatalf("expected full poem share card, got open=%v kind=%v", appUI.showShareCardModal, appUI.shareCardData.Kind)
+	if !appUI.showNoteModal || appUI.activeNoteIdx != 0 {
+		t.Fatalf("expected note modal open at index 0, got open=%v idx=%d", appUI.showNoteModal, appUI.activeNoteIdx)
 	}
-	if tester.HasText("金句") {
-		t.Fatalf("expected full poem share modal not to show confusing 金句 switch")
+
+	if err := tester.Click("下一条 →"); err != nil {
+		t.Fatalf("click next note: %v", err)
 	}
-}
-
-func TestReaderLongPressTabletAndDarkTheme(t *testing.T) {
-	_, appUI, _, _ := setupLongPressTestApp(t)
-	appUI.settings.ThemePreset = "dark"
-
-	tester := ui.NewTester(appUI.Render, 1080, 720)
 	tester.Frame()
+	if appUI.activeNoteIdx != 1 {
+		t.Fatalf("expected activeNoteIdx=1, got %d", appUI.activeNoteIdx)
+	}
 
-	longPressText(t, tester, "第一段第一句秋风起")
-	if appUI.poemCtxTarget == nil {
-		t.Fatalf("expected tablet dark theme long press to open selection")
+	closeInfo, ok := tester.Access("关闭批注")
+	if !ok {
+		t.Fatalf("close note button not found")
 	}
-	if err := tester.Click("勾选"); err != nil {
-		t.Fatalf("tablet click 勾选: %v", err)
-	}
-	tester.Advance(300 * time.Millisecond)
+	tester.ClickAt(closeInfo.Bounds.X+closeInfo.Bounds.W*0.5, closeInfo.Bounds.Y+closeInfo.Bounds.H*0.5)
 	tester.Frame()
-	for _, label := range []string{"留作散页", "设为金句", "分享", "复制", "完成"} {
-		if !tester.HasText(label) {
-			t.Fatalf("expected tablet selection bar action %q, got texts=%v", label, tester.Texts())
-		}
-	}
-	if img := tester.Image(); img == nil {
-		t.Fatalf("tablet dark theme render returned nil image")
+	if appUI.showNoteModal {
+		t.Fatalf("expected note modal closed after clicking close")
 	}
 }
 

@@ -16,6 +16,83 @@ import (
 	"stillpoets/internal/ui/theme"
 )
 
+const (
+	statsDayDefaultLimit      = 8
+	statsDayPageStep          = 20
+	statsFinishedDefaultLimit = 12
+	statsFinishedPageStep     = 12
+	statsReadingDefaultLimit  = 8
+	statsReadingPageStep      = 16
+)
+
+type statsListPagerSpec struct {
+	key          string
+	total        int
+	defaultLimit int
+	step         int
+	unit         string
+	limit        *int
+}
+
+func statsVisibleCount(total, currentLimit, defaultLimit int) int {
+	if total <= 0 {
+		return 0
+	}
+	limit := currentLimit
+	if limit <= 0 {
+		limit = defaultLimit
+	}
+	return min(total, limit)
+}
+
+func statsPagerMoreLabel(remaining, step int, unit string) string {
+	if remaining <= step {
+		return fmt.Sprintf("展开剩余 %d %s", remaining, unit)
+	}
+	return fmt.Sprintf("展开更多（剩余 %d %s）", remaining, unit)
+}
+
+func renderStatsPagerButton(c *ui.Context, pal theme.Palette, key, label string, primary bool) bool {
+	bg, fg := ui.Transparent, pal.TextMuted
+	if primary {
+		bg, fg = pal.SurfaceMuted, pal.TextSecondary
+	}
+	btn := ui.Box(c.Key(key)).
+		Padding(6, 12).
+		Radius(7).
+		Background(bg).
+		Border(0.75, pal.Border).
+		Cursor(ui.CursorPointer)
+	theme.ApplyPressScale(btn, 0.95)
+	btn.Children(func() {
+		ui.Text(c, label).Font(theme.FontSans).FontSize(11.5).TextColor(fg)
+	})
+	return btn.Clicked()
+}
+
+func renderStatsListPager(c *ui.Context, pal theme.Palette, spec statsListPagerSpec) {
+	if spec.limit == nil || spec.total <= spec.defaultLimit {
+		return
+	}
+	shown := statsVisibleCount(spec.total, *spec.limit, spec.defaultLimit)
+	remaining := spec.total - shown
+	expanded := shown > spec.defaultLimit
+	if remaining <= 0 && !expanded {
+		return
+	}
+	ui.Row(c.Key(spec.key)).FillWidth().Justify(ui.Center).AlignItems(ui.Center).Gap(8).Padding(4, 0, 0, 0).Children(func() {
+		if remaining > 0 {
+			label := statsPagerMoreLabel(remaining, spec.step, spec.unit)
+			if renderStatsPagerButton(c, pal, spec.key+"-more", label, true) {
+				*spec.limit = min(spec.total, shown+spec.step)
+			}
+		}
+		if expanded && renderStatsPagerButton(c, pal, spec.key+"-less", "收起", false) {
+			*spec.limit = spec.defaultLimit
+		}
+	})
+}
+
 // --- 模块三：完读诗集墙 ---
 
 func renderStatsEventRowBox(c *ui.Context, key string, pal theme.Palette, vPad, gap float32) ui.Element {
@@ -61,8 +138,9 @@ func (a *AppUI) renderStatsFinishedWallSection(c *ui.Context, pal theme.Palette,
 		if isTablet {
 			cols = 4
 		}
+		shownCount := statsVisibleCount(len(dash.FinishedBooks), a.statsFinishedLimit, statsFinishedDefaultLimit)
 		ui.Grid(c.Key("stats-finished-grid")).Columns(cols).Gap(14).FillWidth().Children(func() {
-			for _, item := range dash.FinishedBooks {
+			for _, item := range dash.FinishedBooks[:shownCount] {
 				item := item
 				b := item.Book
 				ui.Column(c.Key("fin-wall-" + b.ID)).Gap(5).Children(func() {
@@ -87,6 +165,14 @@ func (a *AppUI) renderStatsFinishedWallSection(c *ui.Context, pal theme.Palette,
 					})
 				})
 			}
+		})
+		renderStatsListPager(c, pal, statsListPagerSpec{
+			key:          "stats-fin-pager",
+			total:        len(dash.FinishedBooks),
+			defaultLimit: statsFinishedDefaultLimit,
+			step:         statsFinishedPageStep,
+			unit:         "本",
+			limit:        &a.statsFinishedLimit,
 		})
 	})
 }
@@ -194,8 +280,9 @@ func (a *AppUI) renderStatsReadingProgressSection(c *ui.Context, pal theme.Palet
 			ui.Textf(c, "%d 本未完读", len(items)).Font(theme.FontMono).FontFeatures("tnum").FontSize(11.5).TextColor(pal.TextMuted)
 		})
 
+		shownCount := statsVisibleCount(len(items), a.statsReadingLimit, statsReadingDefaultLimit)
 		ui.Column(c.Key("stats-reading-list")).Gap(10).FillWidth().Children(func() {
-			for _, it := range items {
+			for _, it := range items[:shownCount] {
 				b := it.Book
 				prog := it.Progress
 				ratio := 0.0
@@ -252,6 +339,14 @@ func (a *AppUI) renderStatsReadingProgressSection(c *ui.Context, pal theme.Palet
 				})
 			}
 		})
+		renderStatsListPager(c, pal, statsListPagerSpec{
+			key:          "stats-reading-pager",
+			total:        len(items),
+			defaultLimit: statsReadingDefaultLimit,
+			step:         statsReadingPageStep,
+			unit:         "本",
+			limit:        &a.statsReadingLimit,
+		})
 	})
 }
 
@@ -264,6 +359,7 @@ func (a *AppUI) setStatsPeriod(p storage.StatsPeriod) {
 	a.mu.Lock()
 	a.statsPeriod = p
 	a.mu.Unlock()
+	a.statsFinishedLimit = 0
 	a.refreshStatsDashboardAsync()
 }
 
@@ -330,10 +426,12 @@ func (a *AppUI) selectHeatmapDate(date string) {
 	if a.statsSelectedDate == date {
 		a.statsSelectedDate = ""
 		a.statsDayEvents = nil
+		a.statsDayLimit = 0
 		a.statsDayLoading = false
 		return
 	}
 	a.statsSelectedDate = date
+	a.statsDayLimit = 0
 	a.statsDayLoading = true
 	a.mu.Lock()
 	a.statsDaySeq++

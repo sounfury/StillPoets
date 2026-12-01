@@ -365,11 +365,20 @@ func (a *AppUI) renderHeatmapDayDetail(c *ui.Context, pal theme.Palette, isTable
 			return
 		}
 
+		shownCount := statsVisibleCount(len(items), a.statsDayLimit, statsDayDefaultLimit)
 		ui.Column(c.Key("hm-day-list")).FillWidth().Gap(6).Children(func() {
-			for i, it := range items {
+			for i, it := range items[:shownCount] {
 				it := it
 				a.renderHeatmapDayEvent(c, pal, it, i, isTablet)
 			}
+		})
+		renderStatsListPager(c, pal, statsListPagerSpec{
+			key:          "hm-day-pager",
+			total:        len(items),
+			defaultLimit: statsDayDefaultLimit,
+			step:         statsDayPageStep,
+			unit:         "首",
+			limit:        &a.statsDayLimit,
 		})
 	})
 }
@@ -575,6 +584,7 @@ func (a *AppUI) renderHeatmapDayHeader(c *ui.Context, pal theme.Palette, count, 
 		if closeBtn.Clicked() {
 			a.statsSelectedDate = ""
 			a.statsDayEvents = nil
+			a.statsDayLimit = 0
 		}
 	})
 }

@@ -22,17 +22,25 @@
       "type": "0",
       "lock": "0",
       "isLanZouCloud": "0",
-      "version": "0.1.14",
-      "versionDate": "2026-11-30T09:40:00Z",
+      "version": "0.1.15",
+      "versionDate": "2026-12-01T08:23:31Z",
       "versionDescription": "• 整诗公共缩进自动规范化与折行错位修复：EPUB 解析、阅读器渲染与整诗分享卡片统一自动剥离整首诗共有的公共前导缩进（如出版 EPUB 常见的全诗统一 4em 缩进），消除整诗右偏与窄屏末尾 1～2 字孤字折行顶左问题，同时完整保留阶梯诗的行间相对缩进；已入库老诗集无需重新导入即可立即生效。\n• 长按选区高亮紧包可见诗句：将诗行剩余相对缩进由行内空格改为外层左边距，长按选中、勾选与直达高亮背景左右对称紧贴诗句本身，不再把左侧缩进空白一并选上，起止拉手与悬浮菜单也同步居中对齐。\n• 阅读排版与字体预览默认中英双语：设置主页「阅读排版与字体」预览条与二级页标本卡移除无双语首项，默认直接展示中英对照台词，轻点即可轮换更多双语诗句试字体。",
-      "downloadURL": "https://github.com/sounfury/StillPoets/releases/download/v0.1.14/StillPoets-0.1.14-ios-arm64-unsigned.ipa",
-      "size": 10054579,
+      "downloadURL": "https://github.com/sounfury/StillPoets/releases/download/v0.1.15/StillPoets-0.1.15-ios-arm64-unsigned.ipa",
+      "size": 10071092,
       "screenshotURLs": [
         "https://raw.githubusercontent.com/sounfury/StillPoets/main/docs/prototypes/stillpoets-v3-shelf-fragments.png",
         "https://raw.githubusercontent.com/sounfury/StillPoets/main/docs/prototypes/stillpoets-v3-editorial.png",
         "https://raw.githubusercontent.com/sounfury/StillPoets/main/docs/prototypes/stillpoets-v3-settings.png"
       ],
       "versions": [
+        {
+          "version": "0.1.15",
+          "date": "2026-12-01T08:23:31Z",
+          "localizedDescription": "• 整诗公共缩进自动规范化与折行错位修复：EPUB 解析、阅读器渲染与整诗分享卡片统一自动剥离整首诗共有的公共前导缩进（如出版 EPUB 常见的全诗统一 4em 缩进），消除整诗右偏与窄屏末尾 1～2 字孤字折行顶左问题，同时完整保留阶梯诗的行间相对缩进；已入库老诗集无需重新导入即可立即生效。\n• 长按选区高亮紧包可见诗句：将诗行剩余相对缩进由行内空格改为外层左边距，长按选中、勾选与直达高亮背景左右对称紧贴诗句本身，不再把左侧缩进空白一并选上，起止拉手与悬浮菜单也同步居中对齐。\n• 阅读排版与字体预览默认中英双语：设置主页「阅读排版与字体」预览条与二级页标本卡移除无双语首项，默认直接展示中英对照台词，轻点即可轮换更多双语诗句试字体。",
+          "downloadURL": "https://github.com/sounfury/StillPoets/releases/download/v0.1.15/StillPoets-0.1.15-ios-arm64-unsigned.ipa",
+          "size": 10071092,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "0.1.14",
           "date": "2026-11-30T09:40:00Z",

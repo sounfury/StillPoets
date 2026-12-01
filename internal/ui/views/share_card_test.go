@@ -19,6 +19,56 @@ import (
 	"stillpoets/internal/ui/theme"
 )
 
+func TestShareCardsHidePoemNoteMarkers(t *testing.T) {
+	a := &AppUI{}
+	book := domain.Book{ID: "book", Title: "诗集"}
+	poem := domain.Poem{
+		Title:    "海边札记",
+		Epigraph: "献给远方②",
+		Stanzas:  []domain.Stanza{{Lines: []string{"　潮水[2]漫过码头", "　　灯塔[7]"}}, {Lines: []string{"风回来了［2］"}}},
+		Notes:    []domain.Note{{Label: "[2]", Body: "译者注"}},
+	}
+	a.openPoemShareCard(book, poem)
+	data := a.shareCardData
+	if data.Epigraph != "献给远方" || len(data.Stanzas) != 2 ||
+		len(data.Stanzas[0].Lines) != 2 || data.Stanzas[0].Lines[0] != "　潮水漫过码头" ||
+		data.Stanzas[0].Lines[1] != "　　灯塔[7]" || data.Stanzas[1].Lines[0] != "风回来了" {
+		t.Fatalf("unexpected poem share text: epigraph=%q, stanzas=%+v", data.Epigraph, data.Stanzas)
+	}
+	if got := poem.Stanzas[0].Lines[0]; got != "　潮水[2]漫过码头" {
+		t.Fatalf("share changed original poem line to %q", got)
+	}
+
+	a.openSelectionShareCard(book, poem, "潮水[2]漫过码头\n灯塔[7]")
+	if got := a.shareCardData.QuoteText; got != "潮水漫过码头\n灯塔[7]" {
+		t.Fatalf("selection share text = %q", got)
+	}
+
+	quote := storage.QuoteView{
+		Quote:         domain.Quote{Content: "潮水[2]漫过码头"},
+		EffectiveKind: domain.QuoteKindExcerpt,
+	}
+	a.openQuoteShareCard(quote)
+	if got := a.shareCardData.QuoteText; got != "潮水漫过码头" {
+		t.Fatalf("saved excerpt share text = %q", got)
+	}
+	quote.EffectiveKind = domain.QuoteKindStandalone
+	a.openQuoteShareCard(quote)
+	if got := a.shareCardData.QuoteText; got != quote.Quote.Content {
+		t.Fatalf("standalone quote share text = %q", got)
+	}
+
+	favs := []domain.FavoritePoem{{PoemTitle: poem.Title, Excerpt: quote.Quote.Content}}
+	a.openCollectionShareCard(book, favs)
+	if got := a.shareCardData.CollectionItems[0].Excerpt; got != "潮水漫过码头" {
+		t.Fatalf("collection share excerpt = %q", got)
+	}
+	a.openFinishedShareCard(storage.FinishedBookItem{Book: book, TopFavorites: favs})
+	if got := a.shareCardData.CollectionItems[0].Excerpt; got != "潮水漫过码头" {
+		t.Fatalf("finished share excerpt = %q", got)
+	}
+}
+
 func TestShareCardModalAllEntriesAndAsyncExport(t *testing.T) {
 	ctx := t.Context()
 	svc, err := app.Open(ctx, t.TempDir(), app.NewMemorySecretStore())

@@ -170,6 +170,20 @@ func splitTextNoteSegments(text string, notes []domain.Note) ([]poemNoteSegment,
 	return segs, true
 }
 
+func textWithoutPoemNoteRefs(text string, notes []domain.Note) string {
+	segs, ok := splitTextNoteSegments(text, notes)
+	if !ok {
+		return text
+	}
+	var plain strings.Builder
+	for _, seg := range segs {
+		if !seg.isNote {
+			plain.WriteString(seg.text)
+		}
+	}
+	return plain.String()
+}
+
 func formatPoemNoteLabel(note domain.Note, idx int) string {
 	label := strings.TrimSpace(note.Label)
 	if label != "" {

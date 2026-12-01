@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui/mobile"
 
 	"stillpoets/internal/domain"
+	"stillpoets/internal/parser"
 	"stillpoets/internal/storage"
 	"stillpoets/internal/ui/components"
 	"stillpoets/internal/ui/sharecard"
@@ -44,8 +45,10 @@ func (a *AppUI) initShareCardOptions() {
 // openQuoteShareCard 从散页详情弹窗打开「单句卡片」预览。
 func (a *AppUI) openQuoteShareCard(qv storage.QuoteView) {
 	tag := "独立散句"
+	content := qv.Quote.Content
 	if qv.EffectiveKind == domain.QuoteKindExcerpt {
 		tag = "诗歌节选"
+		content = parser.StripNoteRefs(content)
 	}
 	a.initShareCardOptions()
 	a.shareCardData = sharecard.CardData{
@@ -53,7 +56,7 @@ func (a *AppUI) openQuoteShareCard(qv storage.QuoteView) {
 		Date:       a.currentTime(),
 		FontFamily: a.settings.FontFamily,
 		FontWeight: a.settings.EffectiveFontWeight(),
-		QuoteText:  qv.Quote.Content,
+		QuoteText:  content,
 		QuoteTag:   tag,
 		BookID:     qv.Quote.BookID,
 		SourceBook: qv.Quote.SourceBook,
@@ -66,7 +69,7 @@ func (a *AppUI) openQuoteShareCard(qv storage.QuoteView) {
 
 // openSelectionShareCard 从阅读器长按段落或勾选操作条直接生成所选诗句的「单句卡片」。
 func (a *AppUI) openSelectionShareCard(book domain.Book, poem domain.Poem, content string) {
-	content = strings.TrimSpace(content)
+	content = strings.TrimSpace(textWithoutPoemNoteRefs(content, poem.Notes))
 	if content == "" {
 		return
 	}
@@ -86,7 +89,7 @@ func (a *AppUI) openSelectionShareCard(book domain.Book, poem domain.Poem, conte
 		BookTitle:  book.Title,
 		SourceBook: book.Title,
 		Author:     author,
-		PoemTitle:  poem.Title,
+		PoemTitle:  textWithoutPoemNoteRefs(poem.Title, poem.Notes),
 	}
 	a.clearPoemSelectionState()
 	a.showShareCardModal = true
@@ -108,18 +111,33 @@ func (a *AppUI) openPoemShareCard(book domain.Book, poem domain.Poem) {
 		BookTitle:    book.Title,
 		SourceBook:   book.Title,
 		Author:       author,
-		PoemTitle:    poem.Title,
-		PoemSubtitle: poem.Subtitle,
+		PoemTitle:    textWithoutPoemNoteRefs(poem.Title, poem.Notes),
+		PoemSubtitle: textWithoutPoemNoteRefs(poem.Subtitle, poem.Notes),
 		PoemSection:  poem.Section,
-		Epigraph:     poem.Epigraph,
-		Stanzas:      poem.Stanzas,
-		Colophon:     poem.Colophon,
+		Epigraph:     textWithoutPoemNoteRefs(poem.Epigraph, poem.Notes),
+		Stanzas:      sharePoemStanzas(poem),
+		Colophon:     textWithoutPoemNoteRefs(poem.Colophon, poem.Notes),
 	}
 
 	a.clearPoemSelectionState()
 	a.initShareCardOptions()
 	a.shareCardData = poemCard
 	a.showShareCardModal = true
+}
+
+func sharePoemStanzas(poem domain.Poem) []domain.Stanza {
+	if len(poem.Notes) == 0 {
+		return poem.Stanzas
+	}
+	stanzas := slices.Clone(poem.Stanzas)
+	for i, stanza := range stanzas {
+		lines := slices.Clone(stanza.Lines)
+		for j, line := range lines {
+			lines[j] = textWithoutPoemNoteRefs(line, poem.Notes)
+		}
+		stanzas[i].Lines = lines
+	}
+	return stanzas
 }
 
 // openCollectionShareCard 生成某本诗集的「精选合辑长图」（支持从目录抽屉或完读详情弹窗触发）。
@@ -145,7 +163,7 @@ func (a *AppUI) openCollectionShareCard(book domain.Book, favs []domain.Favorite
 		items = append(items, sharecard.CollectionItem{
 			PoemTitle: f.PoemTitle,
 			Author:    f.Author,
-			Excerpt:   strings.TrimSpace(f.Excerpt),
+			Excerpt:   strings.TrimSpace(parser.StripNoteRefs(f.Excerpt)),
 		})
 	}
 
@@ -171,13 +189,14 @@ func (a *AppUI) openCollectionShareCard(book domain.Book, favs []domain.Favorite
 func (a *AppUI) openFinishedShareCard(item storage.FinishedBookItem) {
 	items := make([]sharecard.CollectionItem, 0, len(item.TopFavorites))
 	for _, fav := range item.TopFavorites {
-		if strings.TrimSpace(fav.Excerpt) == "" && strings.TrimSpace(fav.PoemTitle) == "" {
+		excerpt := strings.TrimSpace(parser.StripNoteRefs(fav.Excerpt))
+		if excerpt == "" && strings.TrimSpace(fav.PoemTitle) == "" {
 			continue
 		}
 		items = append(items, sharecard.CollectionItem{
 			PoemTitle: fav.PoemTitle,
 			Author:    fav.Author,
-			Excerpt:   strings.TrimSpace(fav.Excerpt),
+			Excerpt:   excerpt,
 		})
 	}
 

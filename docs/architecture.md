@@ -1,7 +1,7 @@
 # StillPoets 系统架构设计文档
 
 > **文档状态**：v0.3（V1.0 架构与 Per-Device 代次快照同步协议已定稿，基于 [prd.md](./prd.md)）
-> **目标平台**：第一期仅支持 **iOS（iPhone）与 Android（优先适配平板大屏）**；后续可考虑扩展 **Web / PWA**；**明确不做 Windows / macOS 桌面端**
+> **目标平台**：仅支持 **iOS（iPhone）与 Android（优先适配平板大屏）**；**明确不做 Windows / macOS 桌面端、独立 Web / PWA 在线阅读端与 iOS 锁屏小组件**
 > **核心技术栈**：**MyGo 纯 Go 原生 UI（`package ui`，Metal / OpenGL ES 渲染，V1.1 复杂页面按需局部混用 WebView）** + SQLite (FTS5) + WebDAV（元数据同步 + 诗集原文件与解析包按需下载）+ 原生双端桌面小组件（WidgetKit / Glance）
 
 ---
@@ -20,7 +20,6 @@
 - **单语言纯 Go，零前端工程负担**：一期使用 `mygo.json` + Go `package ui`，无需 Node.js / npm / Vite / IPC 序列化层，业务状态与 UI 直接在内存里响应式联动，开发链路极致精简。
 - **极致性能与原生移动端手感**：不启动 WebView，直接经 Metal（iOS）与 OpenGL ES（Android）绘制；原生集成 `mygo.NewTabs`（iOS 原生 TabBar / Android Material 底部导航）、`ui.Router` 的 `SystemStack`（iOS 边缘右滑返回）以及 `ui.RegisterFont` 动态加载用户自定义字体（TTF/OTF）。
 - **优雅的渐进混合架构**：MyGo 天然支持同一应用内混用原生 UI 窗口与 WebView 窗口——V1.0 全部采用纯 Go 原生 UI 保证轻快；到了 V1.1 如果古诗词竖排排版或复杂报刊/宣纸长图导出用 CSS/Canvas 更高效，可仅对单个子页面按需挂载局部 WebView，互不牵制。
-- **天然预留 Web 端可能**：MyGo 原生 UI 支持 `mygo build -platform web`（WebAssembly + WebGL 2），后续按需扩展轻量 Web 访问端无需重写整套页面。
 - **移动端原生插件与小组件通路完备**：
   - 官方插件覆盖 `sqlite`（含 FTS5）、`background`（`BGTaskScheduler` / `WorkManager`）、`preferences`、`share`、`haptics`、`glass`。
   - 原生模块（`mygo native`）可直接用 Swift / Kotlin 桥接系统能力。
@@ -56,7 +55,7 @@ flowchart TB
     end
 
     subgraph Widgets["独立桌面小组件"]
-        IOSWidget["iOS WidgetKit (.appex)<br/>V1.0 小/中号（V1.1 扩锁屏/大号）"]
+        IOSWidget["iOS WidgetKit (.appex)<br/>小 / 中 / 大号桌面小组件"]
         AndroidWidget["Android Glance / AppWidget<br/>V1.0 中号微件"]
     end
 
@@ -438,4 +437,4 @@ erDiagram
 | **Phase 0：骨架与协议固化** | 初始化 MyGo 项目骨架、定义 `.spbook` 与 Per-Device 代次快照 Schema、实现 `internal/sync`（Lamport 合并引擎 + 安全 WebDAV 客户端） | 连接 AList(115) / 坚果云自动建 `StillPoets/state/` 与 `books/` 目录、完成双端代次快照合并与坏文件回退、原文件 `<原名>_<随机ID>.epub` 上传校验与 `Retry-After` 限流重试验证 |
 | **Phase 1：V1.0 核心阅读与双入口 MVP** | EPUB 解析器 + 入口 B 独立句子库、SQLite + FTS5、书架按需下载状态机、横排沉浸阅读器（上下滑读长诗 + 左右滑切诗 + **自定义字体**）、诗集/诗篇 ❤️ 收藏、**Android 平板大屏双栏适配** | 在 Android 平板真机 + iOS 跑通“导入 EPUB 上传原文件与解析包 -> 另一端仅同步元数据 -> 点击诗集按需下载 -> 左右滑切诗 & 换自定义字体”闭环 |
 | **Phase 2：V1.0 双端基础小组件联动** | `widgetbridge` 原生模块、iOS WidgetKit（小/中号，3 套预设主题 + 自定义字体）、Android Glance 微件（中号）、阅读器手动选句设为本诗金句、`stillpoets://` Deeplink 高亮跳转 | 小组件支持 4 种抽选模式 + 入口 B 数据源 -> 点击唤起 App -> 未下载诗集自动拉取并高亮定位到指定诗行 |
-| **Phase 3：V1.1 批注、统计、卡片与竖排** | 单诗微批注与长书评、数据统计（完读墙/按篇热力图/时段占比/作者云）、高清卡片导出引擎、古诗词竖排阅读（复杂排版页按需局部混用 WebView）、iOS 锁屏/大号小组件；后续按需评估 `mygo build -platform web` | 多端离线编辑书评冲突合并无丢数据；热力图在未下载诗集端可正常下钻展示；小组件与导出卡片主题视觉一致 |
+| **Phase 3：V1.1 批注、统计、卡片与竖排** | 单诗微批注与长书评、数据统计（完读墙/按篇热力图/时段占比/作者云）、高清卡片导出引擎、古诗词竖排阅读（复杂排版页按需局部混用 WebView）、iOS 大号桌面小组件 | 多端离线编辑书评冲突合并无丢数据；热力图在未下载诗集端可正常下钻展示；小组件与导出卡片主题视觉一致 |

@@ -17,7 +17,7 @@
 - **目标平台**：
   - 核心移动客户端：**iOS（iPhone，iOS 17+）** + **Android（API 26+，优先做好平板大屏/双栏自适应布局）**。
   - 桌面辅助：仅通过零部署单文件油猴脚本（`scripts/stillpoets-manager.user.js`）提供 WebDAV 书库管理与 EPUB/Z-Library 投递。
-  - **明确不做**：Windows / macOS 原生桌面阅读客户端。
+  - **明确不做**：Windows / macOS 原生桌面阅读客户端、独立 Web / PWA 在线阅读端与 iOS 锁屏小组件。
 - **核心技术栈**：
   - **UI 与核心逻辑**：MyGo 纯 Go 原生 UI（`github.com/egoist/mygo` / `package ui`），单一逻辑内核下沉到 `internal/`；分享卡片导出采用纯 Go 3× 离屏渲染引擎（`internal/ui/sharecard/`）。
   - **本地存储**：SQLite（含 FTS5、`reading_events` 统计表、`pending_uploads` 待传队列及 `books.content_path` 幂等补列）+ 本地诗集/字体缓存。

@@ -12,5 +12,20 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/stillpoets_widget_info" />
         </receiver>
+
+        <receiver android:name="stillpoets.modules.widgetbridge.StillPoetsSmallWidgetProvider" android:label="@string/stillpoets_widget_small_name" android:exported="true">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/stillpoets_widget_small_info" />
+        </receiver>
+
+        <receiver android:name="stillpoets.modules.widgetbridge.StillPoetsTallWidgetProvider" android:label="@string/stillpoets_widget_tall_name" android:exported="true">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/stillpoets_widget_tall_info" />
+        </receiver>
+
+        <receiver android:name="stillpoets.modules.widgetbridge.StillPoetsLargeWidgetProvider" android:label="@string/stillpoets_widget_large_name" android:exported="true">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/stillpoets_widget_large_info" />
+        </receiver>
     </application>
 </manifest>

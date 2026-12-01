@@ -8,7 +8,10 @@ import dev.mygo.Native
 fun makeBridge(): Bridge = AndroidWidgetBridge()
 
 private class AndroidWidgetBridge : Bridge {
-    override fun sync(timelinePath: String, fontsDir: String) {
+    override fun sync(
+        timelinePath: String,
+        fontsDir: String,
+    ) {
         val ctx = Native.context
         StillPoetsWidgetProvider.savePathsAndRefresh(ctx, timelinePath, fontsDir)
     }
@@ -26,10 +29,5 @@ private class AndroidWidgetBridge : Bridge {
         return manager.requestPinAppWidget(provider, null, null)
     }
 
-    override fun activeWidgetCount(): Long {
-        val ctx = Native.context
-        val manager = AppWidgetManager.getInstance(ctx) ?: return 0L
-        val ids = manager.getAppWidgetIds(ComponentName(ctx, StillPoetsWidgetProvider::class.java))
-        return ids.size.toLong()
-    }
+    override fun activeWidgetCount(): Long = StillPoetsWidgetProvider.allWidgetIds(Native.context).size.toLong()
 }

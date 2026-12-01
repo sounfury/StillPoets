@@ -1,0 +1,58 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/stillpoets_widget_preview_bg"
+    android:orientation="vertical"
+    android:padding="18dp">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:letterSpacing="0.08"
+        android:maxLines="1"
+        android:text="StillPoets · 诗笺"
+        android:textColor="#3A6B5C"
+        android:textSize="10sp" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:fontFamily="serif"
+        android:maxLines="1"
+        android:paddingTop="8dp"
+        android:paddingBottom="6dp"
+        android:text="瓦尔登湖"
+        android:textColor="#1F2320"
+        android:textSize="17sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:ellipsize="end"
+        android:fontFamily="serif"
+        android:gravity="top|start"
+        android:lineSpacingMultiplier="1.42"
+        android:maxLines="10"
+        android:text="@string/stillpoets_widget_empty_poem_large"
+        android:textColor="#1F2320"
+        android:textSize="15sp" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="8dp"
+        android:layout_marginBottom="8dp"
+        android:background="#1F1F2320" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="《瓦尔登湖》 · 亨利·戴维·梭罗"
+        android:textColor="#6B7069"
+        android:textSize="11sp" />
+</LinearLayout>

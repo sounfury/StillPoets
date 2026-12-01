@@ -147,6 +147,7 @@ type AppUI struct {
 	widgetCount       int
 	activeWidgetCount int
 	widgetPreview     *domain.WidgetTimeline
+	widgetPreviewSize widgetPreviewSize
 	deeplinkHandled   bool
 
 	// 阅读器状态

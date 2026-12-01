@@ -26,10 +26,10 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.RemoteViews
+import org.json.JSONObject
 import java.io.File
 import java.util.Calendar
 import java.util.TimeZone
-import org.json.JSONObject
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -41,9 +41,12 @@ import kotlin.math.roundToInt
  * - 完整支持 3 套内置主题配色、用户自定义 .ttf/.otf 字体渲染与自由拖拽缩放；
  * - 点击主体经 stillpoets:// Deeplink 直达整首诗并高亮原句，点击右上角图标在桌面即刻换一首。
  */
-class StillPoetsWidgetProvider : AppWidgetProvider() {
-
-    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+open class StillPoetsWidgetProvider : AppWidgetProvider() {
+    override fun onUpdate(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray,
+    ) {
         for (appWidgetId in appWidgetIds) {
             updateSingleWidget(context, appWidgetManager, appWidgetId)
         }
@@ -52,7 +55,10 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
 
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
-        cancelScheduledRefresh(context)
+        // 仅当全部尺寸的桌面小组件均已移除时才取消定时刷新，避免移除某一种尺寸影响其他尺寸。
+        if (allWidgetIds(context).isEmpty()) {
+            cancelScheduledRefresh(context)
+        }
     }
 
     override fun onAppWidgetOptionsChanged(
@@ -65,7 +71,10 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
         updateSingleWidget(context, appWidgetManager, appWidgetId)
     }
 
-    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+    override fun onDeleted(
+        context: Context,
+        appWidgetIds: IntArray,
+    ) {
         super.onDeleted(context, appWidgetIds)
         val editor = prefs(context).edit()
         for (id in appWidgetIds) {
@@ -74,7 +83,10 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
         editor.apply()
     }
 
-    override fun onReceive(context: Context, intent: Intent) {
+    override fun onReceive(
+        context: Context,
+        intent: Intent,
+    ) {
         super.onReceive(context, intent)
         when (intent.action) {
             ACTION_NEXT_ENTRY -> {
@@ -89,6 +101,7 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
                     updateAllWidgets(context)
                 }
             }
+
             ACTION_TIMED_REFRESH -> {
                 updateAllWidgets(context)
             }
@@ -110,10 +123,33 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
         private const val KEY_LAST_POOL_REV = "last_pool_revision"
         private const val KEY_OFFSET_PREFIX = "manual_offset_"
 
-        private fun prefs(context: Context) =
-            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        private val providerClasses: List<Class<out AppWidgetProvider>> =
+            listOf(
+                StillPoetsWidgetProvider::class.java,
+                StillPoetsSmallWidgetProvider::class.java,
+                StillPoetsTallWidgetProvider::class.java,
+                StillPoetsLargeWidgetProvider::class.java,
+            )
 
-        fun savePathsAndRefresh(context: Context, timelinePath: String, fontsDir: String) {
+        private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+        fun allWidgetIds(context: Context): IntArray {
+            val appCtx = context.applicationContext
+            val manager = AppWidgetManager.getInstance(appCtx) ?: return IntArray(0)
+            val ids = mutableListOf<Int>()
+            for (cls in providerClasses) {
+                for (id in manager.getAppWidgetIds(ComponentName(appCtx, cls))) {
+                    ids.add(id)
+                }
+            }
+            return ids.toIntArray()
+        }
+
+        fun savePathsAndRefresh(
+            context: Context,
+            timelinePath: String,
+            fontsDir: String,
+        ) {
             val appCtx = context.applicationContext
             val p = prefs(appCtx)
             val editor = p.edit()
@@ -129,9 +165,7 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
             val poolRev = snap?.effectivePoolRevision().orEmpty()
             if (poolRev.isNotEmpty() && poolRev != p.getString(KEY_LAST_POOL_REV, null)) {
                 editor.putString(KEY_LAST_POOL_REV, poolRev)
-                val manager = AppWidgetManager.getInstance(appCtx)
-                val ids = manager?.getAppWidgetIds(ComponentName(appCtx, StillPoetsWidgetProvider::class.java)) ?: IntArray(0)
-                for (id in ids) {
+                for (id in allWidgetIds(appCtx)) {
                     editor.putInt(KEY_OFFSET_PREFIX + id, 0)
                 }
             }
@@ -142,7 +176,7 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
         fun updateAllWidgets(context: Context) {
             val appCtx = context.applicationContext
             val manager = AppWidgetManager.getInstance(appCtx) ?: return
-            val ids = manager.getAppWidgetIds(ComponentName(appCtx, StillPoetsWidgetProvider::class.java))
+            val ids = allWidgetIds(appCtx)
             if (ids.isEmpty()) {
                 cancelScheduledRefresh(appCtx)
                 return
@@ -153,37 +187,46 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
             scheduleNextRefresh(appCtx)
         }
 
-        private fun updateSingleWidget(context: Context, manager: AppWidgetManager, appWidgetId: Int) {
+        private fun updateSingleWidget(
+            context: Context,
+            manager: AppWidgetManager,
+            appWidgetId: Int,
+        ) {
             val views = RemoteViews(context.packageName, R.layout.stillpoets_widget)
             val timeline = loadTimeline(context, null)
             val theme = timeline?.theme ?: WidgetTheme.defaultArtbook()
 
             val options = manager.getAppWidgetOptions(appWidgetId)
-            val (widthDp, heightDp) = resolveWidgetDimensionsDp(context, options)
-            val isLargeCard = heightDp >= 200
+            val (widthDp, heightDp) = resolveWidgetDimensionsDp(context, manager, appWidgetId, options)
+            val isLargeCard = heightDp >= 195
+            val isSmallCard = widthDp <= 190 && !isLargeCard
 
             val useDark = theme.followSystemDark && isSystemDarkMode(context)
-            val bgColor = if (useDark) {
-                parseColorOr(theme.darkBgColor, Color.parseColor("#151517"))
-            } else {
-                parseColorOr(theme.bgColor, Color.parseColor("#F4F4EF"))
-            }
-            val textColor = if (useDark) {
-                parseColorOr(theme.darkTextColor, Color.parseColor("#ECE9E2"))
-            } else {
-                parseColorOr(theme.textColor, Color.parseColor("#1F2320"))
-            }
-            val accentColor = if (useDark) {
-                parseColorOr(theme.darkAccentColor, Color.parseColor("#D0735E"))
-            } else {
-                parseColorOr(theme.accentColor, Color.parseColor("#3A6B5C"))
-            }
+            val bgColor =
+                if (useDark) {
+                    parseColorOr(theme.darkBgColor, Color.parseColor("#151517"))
+                } else {
+                    parseColorOr(theme.bgColor, Color.parseColor("#F4F4EF"))
+                }
+            val textColor =
+                if (useDark) {
+                    parseColorOr(theme.darkTextColor, Color.parseColor("#ECE9E2"))
+                } else {
+                    parseColorOr(theme.textColor, Color.parseColor("#1F2320"))
+                }
+            val accentColor =
+                if (useDark) {
+                    parseColorOr(theme.darkAccentColor, Color.parseColor("#D0735E"))
+                } else {
+                    parseColorOr(theme.accentColor, Color.parseColor("#3A6B5C"))
+                }
             val secondaryColor = withAlpha(textColor, 0.58f)
-            val borderColor = if (isDarkColor(bgColor)) {
-                Color.argb(38, 255, 255, 255)
-            } else {
-                Color.argb(28, 31, 35, 32)
-            }
+            val borderColor =
+                if (isDarkColor(bgColor)) {
+                    Color.argb(38, 255, 255, 255)
+                } else {
+                    Color.argb(28, 31, 35, 32)
+                }
 
             // 1. 绘制贴合当前尺寸与主题配色的圆角纸卡底板
             val bgBmp = renderCardBackground(context, widthDp, heightDp, bgColor, borderColor)
@@ -199,14 +242,15 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
             // 3. 按用户配置的切换间隔槽位（对齐本地时区） + 实例手动偏移挑出展示条目
             val entries = timeline?.entries.orEmpty()
             val intervalMinutes = normalizeIntervalMinutes(timeline?.refreshIntervalMinutes ?: DEFAULT_INTERVAL_MINUTES)
-            val entry = if (entries.isNotEmpty()) {
-                val slot = currentSlot(System.currentTimeMillis(), intervalMinutes)
-                val manualOffset = prefs(context).getInt(KEY_OFFSET_PREFIX + appWidgetId, 0)
-                val idx = ((slot + manualOffset) % entries.size + entries.size) % entries.size
-                entries[idx]
-            } else {
-                null
-            }
+            val entry =
+                if (entries.isNotEmpty()) {
+                    val slot = currentSlot(System.currentTimeMillis(), intervalMinutes)
+                    val manualOffset = prefs(context).getInt(KEY_OFFSET_PREFIX + appWidgetId, 0)
+                    val idx = ((slot + manualOffset) % entries.size + entries.size) % entries.size
+                    entries[idx]
+                } else {
+                    null
+                }
 
             val poemText: String
             val poemTitleText: String
@@ -216,11 +260,12 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
             val deeplink: String
 
             if (entry != null) {
-                val rawBody = if (isLargeCard && entry.largeText.isNotBlank()) {
-                    entry.largeText.trim()
-                } else {
-                    entry.displayText.trim()
-                }
+                val rawBody =
+                    if (isLargeCard && entry.largeText.isNotBlank()) {
+                        entry.largeText.trim()
+                    } else {
+                        entry.displayText.trim()
+                    }
                 poemText = rawBody
                 poemTitleText = if (isLargeCard) entry.poemTitle.trim() else ""
                 metaText = formatMeta(entry, omitPoemTitle = poemTitleText.isNotEmpty())
@@ -229,11 +274,12 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
                 deeplink = entry.deeplink
                 views.setViewVisibility(R.id.widget_next_btn, if (entries.size > 1) View.VISIBLE else View.GONE)
             } else {
-                poemText = if (isLargeCard) {
-                    context.getString(R.string.stillpoets_widget_empty_poem_large)
-                } else {
-                    context.getString(R.string.stillpoets_widget_empty_poem)
-                }
+                poemText =
+                    if (isLargeCard) {
+                        context.getString(R.string.stillpoets_widget_empty_poem_large)
+                    } else {
+                        context.getString(R.string.stillpoets_widget_empty_poem)
+                    }
                 poemTitleText = ""
                 metaText = context.getString(R.string.stillpoets_widget_empty_meta)
                 tagText = "StillPoets"
@@ -245,6 +291,7 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(R.id.widget_tag, tagText)
             views.setTextViewText(R.id.widget_meta_text, metaText)
             views.setTextViewText(R.id.widget_hint_text, hintText)
+            views.setViewVisibility(R.id.widget_hint_text, if (isSmallCard) View.GONE else View.VISIBLE)
 
             if (poemTitleText.isNotEmpty()) {
                 views.setViewVisibility(R.id.widget_poem_title, View.VISIBLE)
@@ -260,46 +307,49 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
             //    - 4×4 大号卡片按真实可用高度动态计算最大行数，多诗节顶部舒展排布，不再缩成中间小块；
             //    - 仅 1~3 行短金句在大号卡片上自动放大字号，避免四周空洞。
             val lineCount = poemText.split('\n').size
-            val textSizeSp = when {
-                isLargeCard && lineCount <= 3 && poemText.length <= 72 -> 19.5f
-                isLargeCard && heightDp >= 290 && widthDp >= 270 -> 16.5f
-                isLargeCard -> 15.5f
-                heightDp >= 160 -> 15.5f
-                widthDp <= 210 -> 13.5f
-                else -> 15f
-            }
+            val textSizeSp =
+                when {
+                    isLargeCard && lineCount <= 3 && poemText.length <= 72 -> 19.5f
+                    isLargeCard && heightDp >= 290 && widthDp >= 270 -> 16.5f
+                    isLargeCard -> 15.5f
+                    heightDp >= 160 -> 15.5f
+                    widthDp <= 210 -> 13.5f
+                    else -> 15f
+                }
             val titleOverheadDp = if (poemTitleText.isNotEmpty()) 34 else 0
             val chromeOverheadDp = 64 + titleOverheadDp
             val availBodyHeightDp = max(heightDp - chromeOverheadDp, 48)
             val lineMultiplier = if (isLargeCard) 1.42f else 1.38f
             val estLineHeightDp = textSizeSp * lineMultiplier
-            val maxLines = when {
-                isLargeCard -> (availBodyHeightDp / estLineHeightDp).toInt().coerceIn(5, 18)
-                heightDp >= 165 -> (availBodyHeightDp / estLineHeightDp).toInt().coerceIn(4, 7)
-                heightDp <= 110 -> 3
-                else -> 4
-            }
+            val maxLines =
+                when {
+                    isLargeCard -> (availBodyHeightDp / estLineHeightDp).toInt().coerceIn(5, 18)
+                    heightDp >= 165 -> (availBodyHeightDp / estLineHeightDp).toInt().coerceIn(4, 7)
+                    heightDp <= 110 -> 3
+                    else -> 4
+                }
             // 大号卡片中多行诗文（≥4 行）从顶部自然展开，短金句或小卡片保持垂直居中
             val alignTop = isLargeCard && lineCount >= 4
 
             // 5. 若配置了本地自定义 .ttf/.otf 字体，或设置页选择了非默认字重，使用高清 StaticLayout 渲染以呈现真实字形与字重
             val customTypeface = resolveWidgetTypeface(context, theme.fontFile, theme.fontWeight)
-            val renderedPoemBmp = if (customTypeface != null) {
-                renderCustomFontText(
-                    context = context,
-                    text = poemText,
-                    typeface = customTypeface,
-                    textColor = textColor,
-                    textSizeSp = textSizeSp,
-                    lineMultiplier = lineMultiplier,
-                    maxLines = maxLines,
-                    alignTop = alignTop,
-                    contentWidthDp = max(widthDp - 36, 120),
-                    contentHeightDp = availBodyHeightDp,
-                )
-            } else {
-                null
-            }
+            val renderedPoemBmp =
+                if (customTypeface != null) {
+                    renderCustomFontText(
+                        context = context,
+                        text = poemText,
+                        typeface = customTypeface,
+                        textColor = textColor,
+                        textSizeSp = textSizeSp,
+                        lineMultiplier = lineMultiplier,
+                        maxLines = maxLines,
+                        alignTop = alignTop,
+                        contentWidthDp = max(widthDp - 32, 92),
+                        contentHeightDp = availBodyHeightDp,
+                    )
+                } else {
+                    null
+                }
 
             if (renderedPoemBmp != null) {
                 views.setViewVisibility(R.id.widget_poem_text, View.GONE)
@@ -312,11 +362,12 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
                 views.setTextColor(R.id.widget_poem_text, textColor)
                 views.setTextViewTextSize(R.id.widget_poem_text, TypedValue.COMPLEX_UNIT_SP, textSizeSp)
                 views.setInt(R.id.widget_poem_text, "setMaxLines", maxLines)
-                val gravity = if (alignTop) {
-                    Gravity.TOP or Gravity.START
-                } else {
-                    Gravity.CENTER_VERTICAL or Gravity.START
-                }
+                val gravity =
+                    if (alignTop) {
+                        Gravity.TOP or Gravity.START
+                    } else {
+                        Gravity.CENTER_VERTICAL or Gravity.START
+                    }
                 views.setInt(R.id.widget_poem_text, "setGravity", gravity)
             }
 
@@ -325,33 +376,42 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.widget_body, openPending)
 
             // 7. 绑定右上角「换一首」广播点击（零延迟切换下一条，不拉起主 App）
-            val nextIntent = Intent(context, StillPoetsWidgetProvider::class.java).apply {
-                action = ACTION_NEXT_ENTRY
-                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
-            }
-            val nextPending = PendingIntent.getBroadcast(
-                context,
-                appWidgetId * 10 + 2,
-                nextIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
+            val nextIntent =
+                Intent(context, StillPoetsWidgetProvider::class.java).apply {
+                    action = ACTION_NEXT_ENTRY
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+                }
+            val nextPending =
+                PendingIntent.getBroadcast(
+                    context,
+                    appWidgetId * 10 + 2,
+                    nextIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
             views.setOnClickPendingIntent(R.id.widget_next_btn, nextPending)
 
             manager.updateAppWidget(appWidgetId, views)
         }
 
-        private fun buildOpenAppPendingIntent(context: Context, appWidgetId: Int, deeplink: String): PendingIntent {
-            val intent = if (deeplink.isNotBlank()) {
-                Intent(Intent.ACTION_VIEW, Uri.parse(deeplink)).apply {
-                    setPackage(context.packageName)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        private fun buildOpenAppPendingIntent(
+            context: Context,
+            appWidgetId: Int,
+            deeplink: String,
+        ): PendingIntent {
+            val intent =
+                if (deeplink.isNotBlank()) {
+                    Intent(Intent.ACTION_VIEW, Uri.parse(deeplink)).apply {
+                        setPackage(context.packageName)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    }
+                } else {
+                    (
+                        context.packageManager.getLaunchIntentForPackage(context.packageName)
+                            ?: Intent(Intent.ACTION_MAIN).apply { setPackage(context.packageName) }
+                    ).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    }
                 }
-            } else {
-                (context.packageManager.getLaunchIntentForPackage(context.packageName)
-                    ?: Intent(Intent.ACTION_MAIN).apply { setPackage(context.packageName) }).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                }
-            }
             return PendingIntent.getActivity(
                 context,
                 appWidgetId * 10 + 1,
@@ -360,34 +420,60 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
             )
         }
 
-        private fun resolveWidgetDimensionsDp(context: Context, options: Bundle): Pair<Int, Int> {
+        private fun defaultDimensionsForProvider(
+            manager: AppWidgetManager,
+            appWidgetId: Int,
+        ): Pair<Int, Int> {
+            val clsName =
+                manager
+                    .getAppWidgetInfo(appWidgetId)
+                    ?.provider
+                    ?.className
+                    .orEmpty()
+            return when {
+                clsName.endsWith("StillPoetsSmallWidgetProvider") -> Pair(140, 140)
+                clsName.endsWith("StillPoetsTallWidgetProvider") -> Pair(280, 210)
+                clsName.endsWith("StillPoetsLargeWidgetProvider") -> Pair(280, 290)
+                else -> Pair(280, 128)
+            }
+        }
+
+        private fun resolveWidgetDimensionsDp(
+            context: Context,
+            manager: AppWidgetManager,
+            appWidgetId: Int,
+            options: Bundle,
+        ): Pair<Int, Int> {
             val isPortrait = context.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
             val minW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
             val maxW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 0)
             val minH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
             val maxH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)
 
-            var widthDp = if (isPortrait) {
-                if (minW > 0) minW else maxW
-            } else {
-                if (maxW > 0) maxW else minW
-            }
-            var heightDp = if (isPortrait) {
-                if (maxH > 0) maxH else minH
-            } else {
-                if (minH > 0) minH else maxH
-            }
+            var widthDp =
+                if (isPortrait) {
+                    if (minW > 0) minW else maxW
+                } else {
+                    if (maxW > 0) maxW else minW
+                }
+            var heightDp =
+                if (isPortrait) {
+                    if (maxH > 0) maxH else minH
+                } else {
+                    if (minH > 0) minH else maxH
+                }
 
             // Android 12+ 桌面可直接提供真实布局尺寸集合，用于纠正个别定制 ROM 的 min/max 偏差
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 @Suppress("DEPRECATION")
                 val sizes = options.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
                 if (!sizes.isNullOrEmpty()) {
-                    val chosen = if (isPortrait) {
-                        sizes.maxByOrNull { it.height }
-                    } else {
-                        sizes.maxByOrNull { it.width }
-                    }
+                    val chosen =
+                        if (isPortrait) {
+                            sizes.maxByOrNull { it.height }
+                        } else {
+                            sizes.maxByOrNull { it.width }
+                        }
                     if (chosen != null && chosen.width > 0f && chosen.height > 0f) {
                         widthDp = max(widthDp, chosen.width.roundToInt())
                         heightDp = max(heightDp, chosen.height.roundToInt())
@@ -395,12 +481,16 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
                 }
             }
 
-            if (widthDp <= 0) widthDp = 280
-            if (heightDp <= 0) heightDp = 128
-            return Pair(max(widthDp, 160), max(heightDp, 96))
+            val (fallbackW, fallbackH) = defaultDimensionsForProvider(manager, appWidgetId)
+            if (widthDp <= 0) widthDp = fallbackW
+            if (heightDp <= 0) heightDp = fallbackH
+            return Pair(max(widthDp, 110), max(heightDp, 96))
         }
 
-        private fun formatMeta(entry: WidgetEntry, omitPoemTitle: Boolean = false): String {
+        private fun formatMeta(
+            entry: WidgetEntry,
+            omitPoemTitle: Boolean = false,
+        ): String {
             val parts = mutableListOf<String>()
             val title = entry.poemTitle.trim()
             val author = entry.author.trim()
@@ -420,25 +510,29 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
             return if (parts.isEmpty()) "StillPoets" else parts.joinToString(" · ")
         }
 
-        private fun loadTimeline(context: Context, explicitPath: String?): WidgetTimeline? {
+        private fun loadTimeline(
+            context: Context,
+            explicitPath: String?,
+        ): WidgetTimeline? {
             val file = resolveTimelineFile(context, explicitPath) ?: return null
             return try {
                 val raw = file.readText(Charsets.UTF_8)
                 val root = JSONObject(raw)
                 val themeObj = root.optJSONObject("theme")
-                val theme = WidgetTheme(
-                    preset = themeObj?.optString("preset").orEmpty(),
-                    followSystemDark = themeObj?.optBoolean("followSystemDark", false) ?: false,
-                    bgColor = themeObj?.optString("bgColor").orEmpty(),
-                    textColor = themeObj?.optString("textColor").orEmpty(),
-                    accentColor = themeObj?.optString("accentColor").orEmpty(),
-                    darkBgColor = themeObj?.optString("darkBgColor").orEmpty(),
-                    darkTextColor = themeObj?.optString("darkTextColor").orEmpty(),
-                    darkAccentColor = themeObj?.optString("darkAccentColor").orEmpty(),
-                    fontFamily = themeObj?.optString("fontFamily").orEmpty(),
-                    fontFile = themeObj?.optString("fontFile").orEmpty(),
-                    fontWeight = themeObj?.optInt("fontWeight", 400) ?: 400,
-                )
+                val theme =
+                    WidgetTheme(
+                        preset = themeObj?.optString("preset").orEmpty(),
+                        followSystemDark = themeObj?.optBoolean("followSystemDark", false) ?: false,
+                        bgColor = themeObj?.optString("bgColor").orEmpty(),
+                        textColor = themeObj?.optString("textColor").orEmpty(),
+                        accentColor = themeObj?.optString("accentColor").orEmpty(),
+                        darkBgColor = themeObj?.optString("darkBgColor").orEmpty(),
+                        darkTextColor = themeObj?.optString("darkTextColor").orEmpty(),
+                        darkAccentColor = themeObj?.optString("darkAccentColor").orEmpty(),
+                        fontFamily = themeObj?.optString("fontFamily").orEmpty(),
+                        fontFile = themeObj?.optString("fontFile").orEmpty(),
+                        fontWeight = themeObj?.optInt("fontWeight", 400) ?: 400,
+                    )
                 val arr = root.optJSONArray("entries")
                 val entries = mutableListOf<WidgetEntry>()
                 if (arr != null) {
@@ -455,7 +549,7 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
                                 author = o.optString("author", ""),
                                 sourceTitle = o.optString("sourceTitle", ""),
                                 deeplink = o.optString("deeplink", ""),
-                            )
+                            ),
                         )
                     }
                 }
@@ -476,20 +570,27 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
             return raw.coerceIn(MIN_INTERVAL_MINUTES, MAX_INTERVAL_MINUTES)
         }
 
-        private fun currentSlot(nowMs: Long, intervalMinutes: Int): Int {
+        private fun currentSlot(
+            nowMs: Long,
+            intervalMinutes: Int,
+        ): Int {
             val clamped = normalizeIntervalMinutes(intervalMinutes)
             val tzOffsetMs = TimeZone.getDefault().getOffset(nowMs).toLong()
             val localSec = (nowMs + tzOffsetMs).toDouble() / 1000.0
             return floor(localSec / (clamped * 60.0)).toInt()
         }
 
-        private fun nextBoundaryMillis(nowMs: Long, intervalMinutes: Int): Long {
+        private fun nextBoundaryMillis(
+            nowMs: Long,
+            intervalMinutes: Int,
+        ): Long {
             val clamped = normalizeIntervalMinutes(intervalMinutes)
-            val cal = Calendar.getInstance().apply {
-                timeInMillis = nowMs
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-            }
+            val cal =
+                Calendar.getInstance().apply {
+                    timeInMillis = nowMs
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }
             if (clamped >= MAX_INTERVAL_MINUTES) {
                 cal.set(Calendar.HOUR_OF_DAY, 0)
                 cal.set(Calendar.MINUTE, 0)
@@ -506,9 +607,10 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
         }
 
         private fun timedRefreshPendingIntent(context: Context): PendingIntent {
-            val intent = Intent(context, StillPoetsWidgetProvider::class.java).apply {
-                action = ACTION_TIMED_REFRESH
-            }
+            val intent =
+                Intent(context, StillPoetsWidgetProvider::class.java).apply {
+                    action = ACTION_TIMED_REFRESH
+                }
             return PendingIntent.getBroadcast(
                 context,
                 REQUEST_CODE_TIMED_REFRESH,
@@ -520,9 +622,7 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
         private fun scheduleNextRefresh(context: Context) {
             try {
                 val appCtx = context.applicationContext
-                val manager = AppWidgetManager.getInstance(appCtx) ?: return
-                val ids = manager.getAppWidgetIds(ComponentName(appCtx, StillPoetsWidgetProvider::class.java))
-                if (ids.isEmpty()) {
+                if (allWidgetIds(appCtx).isEmpty()) {
                     cancelScheduledRefresh(appCtx)
                     return
                 }
@@ -544,7 +644,10 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
             }
         }
 
-        private fun resolveTimelineFile(context: Context, explicitPath: String?): File? {
+        private fun resolveTimelineFile(
+            context: Context,
+            explicitPath: String?,
+        ): File? {
             val candidates = linkedSetOf<String>()
             if (!explicitPath.isNullOrBlank()) candidates.add(explicitPath)
             prefs(context).getString(KEY_TIMELINE_PATH, null)?.takeIf { it.isNotBlank() }?.let { candidates.add(it) }
@@ -562,7 +665,11 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
             return null
         }
 
-        private fun resolveWidgetTypeface(context: Context, fontFileName: String, fontWeight: Int): Typeface? {
+        private fun resolveWidgetTypeface(
+            context: Context,
+            fontFileName: String,
+            fontWeight: Int,
+        ): Typeface? {
             val base = resolveCustomTypeface(context, fontFileName)
             val normalizedWeight = if (fontWeight in 100..900) fontWeight else 400
             if (base == null) {
@@ -585,7 +692,10 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
             return base
         }
 
-        private fun resolveCustomTypeface(context: Context, fontFileName: String): Typeface? {
+        private fun resolveCustomTypeface(
+            context: Context,
+            fontFileName: String,
+        ): Typeface? {
             val clean = fontFileName.trim()
             if (clean.isEmpty()) return null
             val dirs = linkedSetOf<File>()
@@ -623,17 +733,19 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
             val half = stroke / 2f
             val rect = RectF(half, half, w - half, h - half)
 
-            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.FILL
-                color = bgColor
-            }
+            val fillPaint =
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.FILL
+                    color = bgColor
+                }
             canvas.drawRoundRect(rect, radius, radius, fillPaint)
 
-            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = stroke
-                color = borderColor
-            }
+            val borderPaint =
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = stroke
+                    color = borderColor
+                }
             canvas.drawRoundRect(rect, radius, radius, borderPaint)
             return bmp
         }
@@ -649,39 +761,43 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
             alignTop: Boolean,
             contentWidthDp: Int,
             contentHeightDp: Int,
-        ): Bitmap? {
-            return try {
+        ): Bitmap? =
+            try {
                 val dm = context.resources.displayMetrics
                 var scale = min(dm.density, 2.25f)
                 val estPixels = (contentWidthDp * scale) * (contentHeightDp * scale)
                 if (estPixels > 1_100_000f) {
                     scale *= kotlin.math.sqrt(1_100_000f / estPixels)
                 }
-                val maxW = max(160, min(1080, (contentWidthDp * scale).roundToInt()))
+                val maxW = max(120, min(1080, (contentWidthDp * scale).roundToInt()))
                 val maxH = max(64, min(1100, (contentHeightDp * scale).roundToInt()))
 
-                val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-                    color = textColor
-                    textSize = textSizeSp * scale
-                    this.typeface = typeface
-                }
+                val paint =
+                    TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+                        color = textColor
+                        textSize = textSizeSp * scale
+                        this.typeface = typeface
+                    }
 
-                val layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, maxW)
-                    .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                    .setLineSpacing(0f, lineMultiplier)
-                    .setIncludePad(false)
-                    .setMaxLines(maxLines)
-                    .setEllipsize(TextUtils.TruncateAt.END)
-                    .build()
+                val layout =
+                    StaticLayout.Builder
+                        .obtain(text, 0, text.length, paint, maxW)
+                        .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                        .setLineSpacing(0f, lineMultiplier)
+                        .setIncludePad(false)
+                        .setMaxLines(maxLines)
+                        .setEllipsize(TextUtils.TruncateAt.END)
+                        .build()
 
                 val bmpH = maxH
                 val bmp = Bitmap.createBitmap(maxW, bmpH, Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(bmp)
-                val dy = if (alignTop) {
-                    0f
-                } else {
-                    max(0f, (bmpH - layout.height) / 2f)
-                }
+                val dy =
+                    if (alignTop) {
+                        0f
+                    } else {
+                        max(0f, (bmpH - layout.height) / 2f)
+                    }
                 canvas.save()
                 canvas.translate(0f, dy)
                 layout.draw(canvas)
@@ -690,9 +806,11 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
             } catch (_: Throwable) {
                 null
             }
-        }
 
-        private fun parseColorOr(hex: String, fallback: Int): Int {
+        private fun parseColorOr(
+            hex: String,
+            fallback: Int,
+        ): Int {
             val s = hex.trim()
             if (s.isEmpty()) return fallback
             return try {
@@ -702,14 +820,16 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
             }
         }
 
-        private fun withAlpha(color: Int, alphaFraction: Float): Int {
+        private fun withAlpha(
+            color: Int,
+            alphaFraction: Float,
+        ): Int {
             val a = (255f * alphaFraction).roundToInt().coerceIn(0, 255)
             return Color.argb(a, Color.red(color), Color.green(color), Color.blue(color))
         }
 
-        private fun isSystemDarkMode(context: Context): Boolean {
-            return (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        }
+        private fun isSystemDarkMode(context: Context): Boolean =
+            (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
         private fun isDarkColor(color: Int): Boolean {
             val lum = 0.299 * Color.red(color) + 0.587 * Color.green(color) + 0.114 * Color.blue(color)
@@ -724,8 +844,7 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
         val theme: WidgetTheme,
         val entries: List<WidgetEntry>,
     ) {
-        fun effectivePoolRevision(): String =
-            poolRevision.ifBlank { if (generatedAt > 0L) generatedAt.toString() else "" }
+        fun effectivePoolRevision(): String = poolRevision.ifBlank { if (generatedAt > 0L) generatedAt.toString() else "" }
     }
 
     private data class WidgetTheme(
@@ -742,19 +861,20 @@ class StillPoetsWidgetProvider : AppWidgetProvider() {
         val fontWeight: Int = 400,
     ) {
         companion object {
-            fun defaultArtbook() = WidgetTheme(
-                preset = "artbook",
-                followSystemDark = true,
-                bgColor = "#F4F4EF",
-                textColor = "#1F2320",
-                accentColor = "#3A6B5C",
-                darkBgColor = "#151517",
-                darkTextColor = "#ECE9E2",
-                darkAccentColor = "#D0735E",
-                fontFamily = "",
-                fontFile = "",
-                fontWeight = 400,
-            )
+            fun defaultArtbook() =
+                WidgetTheme(
+                    preset = "artbook",
+                    followSystemDark = true,
+                    bgColor = "#F4F4EF",
+                    textColor = "#1F2320",
+                    accentColor = "#3A6B5C",
+                    darkBgColor = "#151517",
+                    darkTextColor = "#ECE9E2",
+                    darkAccentColor = "#D0735E",
+                    fontFamily = "",
+                    fontFile = "",
+                    fontWeight = 400,
+                )
         }
     }
 

@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"stillpoets/internal/app"
+	"stillpoets/internal/domain"
 	"stillpoets/internal/ui/components"
 )
 
@@ -73,6 +74,46 @@ func TestProfileSubpagesAndSyncToast(t *testing.T) {
 	appUI.closeProfileSubpage()
 	if appUI.profileSub != profileSubpageNone || appUI.showChangelogModal {
 		t.Fatalf("expected closeProfileSubpage to reset subpage and close changelog sheet")
+	}
+
+	// 3. 桌面小组件预览尺寸切换：2×2 隐藏跳转提示，4×3 / 4×4 展示诗题与 LargeText 多段正文
+	appUI.widgetPreview = &domain.WidgetTimeline{
+		Entries: []domain.WidgetEntry{{
+			EntryType:   "poem",
+			DisplayText: "面朝大海，春暖花开。",
+			LargeText:   "从明天起，做一个幸福的人\n喂马、劈柴，周游世界\n从明天起，关心粮食和蔬菜\n我有一所房子，面朝大海，春暖花开",
+			PoemTitle:   "面朝大海，春暖花开",
+			SourceTitle: "海子诗集",
+			Author:      "海子",
+			Deeplink:    "stillpoets://poem/bk-1/p-1",
+		}},
+	}
+	appUI.openProfileSubpage(profileSubpageWidget)
+	tester := ui.NewTester(appUI.Render, 390, 844)
+	tester.Frame()
+	if !tester.HasText("4×2 预览") {
+		t.Fatalf("expected default 4x2 widget preview")
+	}
+	if err := tester.Click("4×4"); err != nil {
+		t.Fatalf("click 4x4 preview chip: %v", err)
+	}
+	tester.Frame()
+	if appUI.widgetPreviewSize != widgetPreviewLarge || !tester.HasText("4×4 预览") || !tester.HasText("面朝大海，春暖花开") {
+		t.Fatalf("expected 4x4 preview to show title and large badge, size=%v texts=%v", appUI.widgetPreviewSize, tester.Texts())
+	}
+	if err := tester.Click("2×2"); err != nil {
+		t.Fatalf("click 2x2 preview chip: %v", err)
+	}
+	tester.Frame()
+	if appUI.widgetPreviewSize != widgetPreviewSmall || !tester.HasText("2×2 预览") || tester.HasText("读全诗 ›") {
+		t.Fatalf("expected 2x2 preview without action hint, size=%v texts=%v", appUI.widgetPreviewSize, tester.Texts())
+	}
+	if err := tester.Click("4×3"); err != nil {
+		t.Fatalf("click 4x3 preview chip: %v", err)
+	}
+	tester.Frame()
+	if appUI.widgetPreviewSize != widgetPreviewTall || !tester.HasText("4×3 预览") {
+		t.Fatalf("expected 4x3 preview badge, size=%v", appUI.widgetPreviewSize)
 	}
 }
 

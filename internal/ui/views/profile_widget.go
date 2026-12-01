@@ -173,64 +173,243 @@ func (a *AppUI) renderWidgetSubpage(c *ui.Context, pal theme.Palette, isTablet b
 	})
 }
 
-func (a *AppUI) renderWidgetPreviewCard(c *ui.Context, pal theme.Palette, preview *domain.WidgetTimeline) {
-	poemText := dpsShortDefaultQuote
-	metaText := dpsShortDefaultMeta
-	tagText := "诗笺"
-	hintText := "读全诗 ›"
+type widgetPreviewSize int
+
+const (
+	widgetPreviewMedium widgetPreviewSize = iota // 4×2 中号（默认）
+	widgetPreviewSmall                           // 2×2 小号
+	widgetPreviewTall                            // 4×3 中大号
+	widgetPreviewLarge                           // 4×4 大号
+)
+
+type widgetPreviewContent struct {
+	size        widgetPreviewSize
+	sizeBadge   string
+	tagText     string
+	poemTitle   string
+	poemText    string
+	metaText    string
+	hintText    string
+	shortLarge  bool
+	alignTop    bool
+	fontSize    float32
+	lineHeight  float32
+	maxLines    int
+	showHint    bool
+	showDivider bool
+}
+
+func isLargeWidgetPreview(size widgetPreviewSize) bool {
+	return size == widgetPreviewTall || size == widgetPreviewLarge
+}
+
+func resolveWidgetPreviewContent(preview *domain.WidgetTimeline, size widgetPreviewSize) widgetPreviewContent {
+	out := widgetPreviewContent{
+		size:        size,
+		sizeBadge:   widgetPreviewSizeBadge(size),
+		tagText:     "诗笺",
+		poemText:    dpsShortDefaultQuote,
+		metaText:    dpsShortDefaultMeta,
+		hintText:    "读全诗 ›",
+		showHint:    size != widgetPreviewSmall,
+		showDivider: isLargeWidgetPreview(size),
+	}
 	if preview != nil && len(preview.Entries) > 0 {
-		e := preview.Entries[0]
-		poemText = e.DisplayText
-		if e.EntryType == "quote" {
-			tagText = "散页"
+		populateWidgetPreviewEntry(&out, preview.Entries[0], size)
+	}
+	applyWidgetPreviewTypography(&out)
+	return out
+}
+
+func widgetPreviewSizeBadge(size widgetPreviewSize) string {
+	switch size {
+	case widgetPreviewSmall:
+		return "2×2 预览"
+	case widgetPreviewTall:
+		return "4×3 预览"
+	case widgetPreviewLarge:
+		return "4×4 预览"
+	default:
+		return "4×2 预览"
+	}
+}
+
+func populateWidgetPreviewEntry(out *widgetPreviewContent, e domain.WidgetEntry, size widgetPreviewSize) {
+	if e.EntryType == "quote" {
+		out.tagText = "散页"
+	}
+	if strings.HasPrefix(e.Deeplink, "stillpoets://quote/") {
+		out.hintText = "看散页 ›"
+	}
+	out.poemText = e.DisplayText
+	if isLargeWidgetPreview(size) {
+		if large := strings.TrimSpace(e.LargeText); large != "" {
+			out.poemText = large
 		}
-		if strings.HasPrefix(e.Deeplink, "stillpoets://quote/") {
-			hintText = "看散页 ›"
+		out.poemTitle = strings.TrimSpace(e.PoemTitle)
+	}
+	out.metaText = formatWidgetPreviewMeta(e, out.poemTitle != "")
+}
+
+func formatWidgetPreviewMeta(e domain.WidgetEntry, omitPoemTitle bool) string {
+	parts := make([]string, 0, 2)
+	title := strings.TrimSpace(e.PoemTitle)
+	source := strings.TrimSpace(e.SourceTitle)
+	switch {
+	case !omitPoemTitle && title != "":
+		parts = append(parts, "《"+title+"》")
+	case source != "":
+		parts = append(parts, "《"+source+"》")
+	case title != "":
+		parts = append(parts, "《"+title+"》")
+	}
+	if author := strings.TrimSpace(e.Author); author != "" {
+		parts = append(parts, author)
+	}
+	if len(parts) == 0 {
+		return "StillPoets"
+	}
+	return strings.Join(parts, " · ")
+}
+
+func applyWidgetPreviewTypography(out *widgetPreviewContent) {
+	lineCount := strings.Count(out.poemText, "\n") + 1
+	if out.size == widgetPreviewSmall {
+		out.fontSize, out.lineHeight, out.maxLines = 14, 1.42, 4
+		return
+	}
+	if !isLargeWidgetPreview(out.size) {
+		out.fontSize, out.lineHeight, out.maxLines = 15, 1.45, 4
+		return
+	}
+	out.shortLarge = lineCount <= 3 && len([]rune(out.poemText)) <= 72
+	out.alignTop = lineCount >= 4
+	isTall := out.size == widgetPreviewTall
+	switch {
+	case out.shortLarge && isTall:
+		out.fontSize, out.lineHeight = 18, 1.50
+	case out.shortLarge:
+		out.fontSize, out.lineHeight = 19, 1.52
+	case isTall:
+		out.fontSize, out.lineHeight = 15, 1.46
+	default:
+		out.fontSize, out.lineHeight = 15.5, 1.48
+	}
+	out.maxLines = 15
+	if isTall {
+		out.maxLines = 9
+	}
+	if out.poemTitle != "" {
+		out.maxLines -= 2
+	}
+}
+
+func (a *AppUI) renderWidgetPreviewSizePicker(c *ui.Context, pal theme.Palette) {
+	sizes := []struct {
+		size  widgetPreviewSize
+		label string
+	}{
+		{widgetPreviewSmall, "2×2"},
+		{widgetPreviewMedium, "4×2"},
+		{widgetPreviewTall, "4×3"},
+		{widgetPreviewLarge, "4×4"},
+	}
+	ui.Row(c.Key("widget-preview-sizes")).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+		ui.Text(c, "预览尺寸").FontSize(12).Bold().TextColor(pal.TextSecondary)
+		for _, opt := range sizes {
+			active := a.widgetPreviewSize == opt.size
+			bg, fg, bd := pal.Background, pal.TextSecondary, pal.Border
+			if active {
+				bg, fg, bd = pal.Accent, pal.AccentText, pal.Accent
+			}
+			chip := ui.Box(c.Key(fmt.Sprintf("wps-%d", opt.size))).
+				Padding(4, 10).
+				Radius(999).
+				Background(bg).
+				Border(1, bd).
+				Cursor(ui.CursorPointer)
+			theme.ApplyPressScale(chip, 0.96)
+			chip.Children(func() {
+				ui.Text(c, opt.label).FontSize(11.5).TextColor(fg)
+			})
+			if chip.Clicked() {
+				a.widgetPreviewSize = opt.size
+			}
 		}
-		var parts []string
-		if strings.TrimSpace(e.PoemTitle) != "" {
-			parts = append(parts, "《"+strings.TrimSpace(e.PoemTitle)+"》")
-		} else if strings.TrimSpace(e.SourceTitle) != "" {
-			parts = append(parts, "《"+strings.TrimSpace(e.SourceTitle)+"》")
+	})
+}
+
+func (a *AppUI) renderWidgetPreviewCard(c *ui.Context, pal theme.Palette, preview *domain.WidgetTimeline) {
+	data := resolveWidgetPreviewContent(preview, a.widgetPreviewSize)
+
+	ui.Column(c.Key("widget-preview-block")).FillWidth().Gap(10).Children(func() {
+		a.renderWidgetPreviewSizePicker(c, pal)
+
+		card := ui.Column(c.Key(fmt.Sprintf("widget-live-preview-%d", data.size))).
+			Gap(8).
+			Background(pal.Background).
+			Border(1, pal.Border).
+			Transition(theme.ColorTransition())
+
+		switch data.size {
+		case widgetPreviewSmall:
+			card.Width(172).MinHeight(172).Padding(13, 14).Radius(18)
+		case widgetPreviewTall:
+			card.FillWidth().MaxWidth(360).MinHeight(224).Padding(15, 18).Radius(18)
+		case widgetPreviewLarge:
+			card.FillWidth().MaxWidth(360).MinHeight(304).Padding(16, 18).Radius(18)
+		default:
+			card.FillWidth().MaxWidth(360).MinHeight(144).Padding(14, 18).Radius(16)
 		}
-		if strings.TrimSpace(e.Author) != "" {
-			parts = append(parts, strings.TrimSpace(e.Author))
-		}
-		if len(parts) > 0 {
-			metaText = strings.Join(parts, " · ")
-		} else {
-			metaText = "StillPoets"
-		}
+
+		card.Children(func() {
+			a.renderWidgetPreviewCardContent(c, pal, data)
+		})
+	})
+}
+
+func (a *AppUI) renderWidgetPreviewCardContent(c *ui.Context, pal theme.Palette, data widgetPreviewContent) {
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+		ui.Box(c).Width(6).Height(6).Radius(3).Background(pal.Accent)
+		ui.Text(c, data.tagText).FontSize(10).TextColor(pal.TextMuted).Grow(1)
+		ui.Text(c, data.sizeBadge).FontSize(10).TextColor(pal.TextMuted)
+	})
+
+	poetryFont := theme.PoetryFont(a.settings.FontFamily)
+	if data.poemTitle != "" {
+		ui.Text(c, data.poemTitle).
+			Font(poetryFont).
+			FontSize(17.5).
+			Bold().
+			TextColor(pal.TextPrimary).
+			MaxLines(1).
+			Padding(2, 0, 0, 0)
 	}
 
-	ui.Column(c.Key("widget-live-preview")).
-		FillWidth().
-		MaxWidth(360).
-		Padding(14, 18).
-		Gap(10).
-		Radius(14).
-		Background(pal.Background).
-		Border(1, pal.Border).
-		Transition(theme.ColorTransition()).
-		Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Box(c).Width(6).Height(6).Radius(3).Background(pal.Accent)
-				ui.Text(c, tagText).FontSize(10).TextColor(pal.TextMuted).Grow(1)
-				ui.Text(c, "4×2 预览").FontSize(10).TextColor(pal.TextMuted)
-			})
-			poemEl := ui.Text(c, poemText).
-				Font(theme.PoetryFont(a.settings.FontFamily)).
-				FontSize(15).
-				FontWeight(a.settings.EffectiveFontWeight()).
-				LineHeight(1.45).
-				TextColor(pal.TextPrimary).
-				MaxLines(4)
-			_ = poemEl
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, metaText).FontSize(11).TextColor(pal.TextMuted).Grow(1).MaxLines(1)
-				ui.Text(c, hintText).FontSize(10).TextColor(pal.Accent)
-			})
-		})
+	if !data.alignTop {
+		ui.Spacer(c)
+	}
+
+	ui.Text(c, data.poemText).
+		Font(poetryFont).
+		FontSize(data.fontSize).
+		FontWeight(a.settings.EffectiveFontWeight()).
+		LineHeight(data.lineHeight).
+		TextColor(pal.TextPrimary).
+		MaxLines(data.maxLines)
+
+	ui.Spacer(c)
+
+	if data.showDivider {
+		ui.Box(c).FillWidth().Height(0.75).Background(pal.Border.Alpha(0.75))
+	}
+
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Text(c, data.metaText).FontSize(11).TextColor(pal.TextMuted).Grow(1).MaxLines(1)
+		if data.showHint {
+			ui.Text(c, data.hintText).FontSize(10).TextColor(pal.Accent)
+		}
+	})
 }
 
 // --- 格式化辅助函数 ---

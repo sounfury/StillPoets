@@ -147,10 +147,7 @@ func (a *AppUI) renderRemoteBookState(c *ui.Context, pal theme.Palette, book dom
 				ui.Text(c, "书架").FontSize(14).TextColor(pal.TextPrimary)
 			})
 			if back.Clicked() {
-				a.mu.Lock()
-				a.openSeq++
-				a.mu.Unlock()
-				a.readerMobile = false
+				a.closeMobileReader()
 			}
 		})
 	}
@@ -204,9 +201,7 @@ func (a *AppUI) renderReaderHeader(c *ui.Context, pal theme.Palette, book domain
 					ui.Icon(c, components.IconBack).Width(20).Height(20).TextColor(pal.TextPrimary)
 				})
 				if backBtn.Clicked() {
-					a.flushCurrentPoemDwell(false)
-					a.readerMobile = false
-					a.clearPoemSelectionState()
+					a.closeMobileReader()
 				}
 			}
 

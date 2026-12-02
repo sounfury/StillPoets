@@ -371,8 +371,10 @@ func (a *AppUI) renderPoemContextPopover(c *ui.Context, pal theme.Palette, book 
 			}
 		})
 
-		if !actionClicked && !state.openedThisFrame && !state.handleInteracted && !state.lineInteracted &&
-			(popover.PressedOutside() || popover.OverlayShortcut(0, ui.KeyEscape)) {
+		pressedOutside := popover.PressedOutside()
+		escaped := popover.OverlayShortcut(0, ui.KeyEscape)
+		backed := popover.OverlayShortcut(0, ui.KeyBack)
+		if escaped || backed || (!actionClicked && !state.openedThisFrame && !state.handleInteracted && !state.lineInteracted && pressedOutside) {
 			a.poemCtxTarget = nil
 		}
 	})

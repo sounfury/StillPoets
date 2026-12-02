@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	// autoUpdateCheckCooldown 避免冷启动 WhenReady 与紧随其后的首帧 OnActivate 在数秒内连打两次 GitHub API。
-	autoUpdateCheckCooldown = 10 * time.Second
+	// autoUpdateCheckCooldown 避免高频切屏与启动连打 GitHub 接口，静默自动检测按 6 小时节流（手动点击不受限）。
+	autoUpdateCheckCooldown = 6 * time.Hour
 )
 
 // AppUpdaterBridge 抽象原生应用内更新安装能力（Android 对接 modules/appupdater；iOS/桌面为 nil）。

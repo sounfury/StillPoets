@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -61,9 +62,20 @@ type UpdateCheckResult struct {
 // ReleaseChecker 负责查询 GitHub Releases 以检查更新与拉取更新日志。
 type ReleaseChecker struct {
 	BaseAPIURL string
+	WebBaseURL string // GitHub 公开页面根地址（API 返回 403/429 限流时自动降级，避免 60 次/小时 IP 限流）
 	HTTPClient *http.Client
 	UserAgent  string
 }
+
+type cachedAPIResponse struct {
+	etag string
+	body []byte
+}
+
+var (
+	releaseETagMu    sync.Mutex
+	releaseETagCache = map[string]cachedAPIResponse{}
+)
 
 // NewReleaseChecker 创建指向 StillPoets GitHub 仓库的 Release 检查器。
 func NewReleaseChecker(appVersion string) *ReleaseChecker {
@@ -73,6 +85,7 @@ func NewReleaseChecker(appVersion string) *ReleaseChecker {
 	}
 	return &ReleaseChecker{
 		BaseAPIURL: GitHubAPIBaseURL,
+		WebBaseURL: GitHubRepoURL,
 		HTTPClient: &http.Client{Timeout: 12 * time.Second},
 		UserAgent:  "StillPoets/" + ver,
 	}
@@ -95,8 +108,11 @@ func (rc *ReleaseChecker) CheckLatestRelease(ctx context.Context, currentVersion
 		res.HasUpdate = CompareSemver(latest.TagName, cur) > 0
 		return res, nil
 	}
+	if isRateLimitStatus(status) && rc.webBase() != "" {
+		return rc.checkLatestViaWebFallback(ctx, res, status, err)
+	}
 	if status != http.StatusNotFound {
-		return res, err
+		return res, formatReleaseAPIError(status, err)
 	}
 
 	// 若尚未发布正式 latest（例如仅有 prerelease 或尚未发版），尝试回退读取最近一条非草稿 Release。
@@ -118,6 +134,20 @@ func (rc *ReleaseChecker) CheckLatestRelease(ctx context.Context, currentVersion
 	return res, nil
 }
 
+func (rc *ReleaseChecker) checkLatestViaWebFallback(ctx context.Context, res UpdateCheckResult, apiStatus int, apiErr error) (UpdateCheckResult, error) {
+	latest, webErr := rc.fetchLatestReleaseViaWeb(ctx)
+	if webErr == nil && latest != nil {
+		res.Latest = latest
+		res.HasUpdate = CompareSemver(latest.TagName, res.CurrentVersion) > 0
+		return res, nil
+	}
+	if errors.Is(webErr, errNoReleasesFound) {
+		res.NoRelease = true
+		return res, nil
+	}
+	return res, formatReleaseAPIError(apiStatus, apiErr)
+}
+
 var errNoReleasesFound = errors.New("no releases found")
 
 // FetchReleases 拉取仓库最近的 GitHub Releases 列表（过滤草稿），用于更新日志页面展示。
@@ -130,11 +160,21 @@ func (rc *ReleaseChecker) FetchReleases(ctx context.Context, limit int) ([]Relea
 	if err != nil {
 		return nil, err
 	}
+	if isRateLimitStatus(status) && rc.webBase() != "" {
+		list, atomErr := rc.fetchReleasesViaAtom(ctx, limit)
+		if atomErr == nil {
+			return list, nil
+		}
+		if errors.Is(atomErr, errNoReleasesFound) {
+			return nil, errNoReleasesFound
+		}
+		return nil, formatReleaseAPIError(status, fmt.Errorf("GitHub API 返回 HTTP %d", status))
+	}
 	if status == http.StatusNotFound {
 		return nil, errNoReleasesFound
 	}
 	if status < 200 || status >= 300 {
-		return nil, fmt.Errorf("GitHub API 返回 HTTP %d", status)
+		return nil, formatReleaseAPIError(status, fmt.Errorf("GitHub API 返回 HTTP %d", status))
 	}
 	var raw []ReleaseInfo
 	if err := json.Unmarshal(body, &raw); err != nil {
@@ -148,6 +188,13 @@ func (rc *ReleaseChecker) FetchReleases(ctx context.Context, limit int) ([]Relea
 		out = append(out, item)
 	}
 	return out, nil
+}
+
+func formatReleaseAPIError(status int, err error) error {
+	if isRateLimitStatus(status) {
+		return fmt.Errorf("GitHub API 触发频率限制（HTTP %d），请稍后重试或点击右上角 Releases 查看", status)
+	}
+	return err
 }
 
 func (rc *ReleaseChecker) fetchSingleRelease(ctx context.Context, suffix string) (*ReleaseInfo, int, error) {
@@ -176,34 +223,85 @@ func (rc *ReleaseChecker) apiBase() string {
 	return GitHubAPIBaseURL
 }
 
-func (rc *ReleaseChecker) doGET(ctx context.Context, endpoint string) ([]byte, int, error) {
-	client := rc.HTTPClient
-	if client == nil {
-		client = &http.Client{Timeout: 12 * time.Second}
+func (rc *ReleaseChecker) userAgent() string {
+	if rc != nil && strings.TrimSpace(rc.UserAgent) != "" {
+		return rc.UserAgent
 	}
+	return "StillPoets/" + DefaultAppVersion
+}
+
+func (rc *ReleaseChecker) httpClient() *http.Client {
+	if rc != nil && rc.HTTPClient != nil {
+		return rc.HTTPClient
+	}
+	return &http.Client{Timeout: 12 * time.Second}
+}
+
+func (rc *ReleaseChecker) doGET(ctx context.Context, endpoint string) ([]byte, int, error) {
+	return rc.sendGET(ctx, endpoint, "application/vnd.github+json", true)
+}
+
+func (rc *ReleaseChecker) doRawGET(ctx context.Context, endpoint, accept string) ([]byte, int, error) {
+	return rc.sendGET(ctx, endpoint, accept, false)
+}
+
+func (rc *ReleaseChecker) sendGET(ctx context.Context, endpoint, accept string, useETag bool) ([]byte, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, 0, err
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	ua := rc.UserAgent
-	if ua == "" {
-		ua = "StillPoets/" + DefaultAppVersion
+	if accept != "" {
+		req.Header.Set("Accept", accept)
 	}
-	req.Header.Set("User-Agent", ua)
+	req.Header.Set("User-Agent", rc.userAgent())
+	if useETag {
+		if cached, ok := loadCachedAPIResponse(endpoint); ok {
+			req.Header.Set("If-None-Match", cached.etag)
+		}
+	}
 
-	resp, err := client.Do(req)
+	resp, err := rc.httpClient().Do(req)
 	if err != nil {
 		return nil, 0, fmt.Errorf("网络请求失败：%w", err)
 	}
 	defer resp.Body.Close()
+
+	if useETag && resp.StatusCode == http.StatusNotModified {
+		if cached, ok := loadCachedAPIResponse(endpoint); ok {
+			return cached.body, http.StatusOK, nil
+		}
+	}
 
 	const maxRespBytes = 2 << 20
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxRespBytes))
 	if err != nil {
 		return nil, resp.StatusCode, fmt.Errorf("读取响应失败：%w", err)
 	}
+	if useETag && resp.StatusCode == http.StatusOK {
+		if etag := strings.TrimSpace(resp.Header.Get("ETag")); etag != "" {
+			storeCachedAPIResponse(endpoint, etag, raw)
+		}
+	}
 	return raw, resp.StatusCode, nil
+}
+
+func loadCachedAPIResponse(endpoint string) (cachedAPIResponse, bool) {
+	releaseETagMu.Lock()
+	defer releaseETagMu.Unlock()
+	v, ok := releaseETagCache[endpoint]
+	return v, ok
+}
+
+func storeCachedAPIResponse(endpoint, etag string, body []byte) {
+	releaseETagMu.Lock()
+	defer releaseETagMu.Unlock()
+	if len(releaseETagCache) >= 16 {
+		clear(releaseETagCache)
+	}
+	releaseETagCache[endpoint] = cachedAPIResponse{
+		etag: etag,
+		body: append([]byte(nil), body...),
+	}
 }
 
 // CompareSemver 比较两个语义化版本字符串（兼容前缀 v 与预发布后缀，如 v0.2.0 > 0.1.9 > 0.1.9-beta.1）。

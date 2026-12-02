@@ -700,3 +700,99 @@ func TestFollowSystemDarkModeAutoSwitch(t *testing.T) {
 		t.Fatalf("widget timeline should record followSystemDark=true after toggle")
 	}
 }
+
+func TestLayeredBackNavigationContract(t *testing.T) {
+	ctx := context.Background()
+	svc, err := app.Open(ctx, t.TempDir(), nil)
+	if err != nil {
+		t.Fatalf("app.Open: %v", err)
+	}
+	defer svc.Close()
+
+	appUI := NewAppUI(svc, nil, nil)
+	appUI.books = []domain.Book{
+		{ID: "book-back-test", Title: "顾城诗选", Author: "顾城", PoemCount: 1, LocalState: domain.LocalStateDownloaded},
+	}
+	appUI.activeBookID = "book-back-test"
+	appUI.activePoems = []domain.Poem{
+		{
+			ID:     "p1",
+			BookID: "book-back-test",
+			Title:  "远和近",
+			Stanzas: []domain.Stanza{
+				{Lines: []string{"你，一会看我，", "一会看云。"}},
+			},
+		},
+	}
+	tt := ui.NewTester(appUI.Render, 390, 844)
+
+	// 场景 A：手机阅读页 + 划句模式 + 居中弹窗，逐级回退不直接退出 App
+	appUI.activeTab = components.TabShelf
+	appUI.readerMobile = true
+	appUI.selectingLines = true
+	appUI.showQuoteModal = true
+	tt.Frame()
+
+	// 1. 返回键先关闭顶层弹窗，保留划句模式与阅读页
+	tt.Key(0, ui.KeyBack)
+	tt.Frame()
+	if appUI.showQuoteModal || !appUI.selectingLines || !appUI.readerMobile {
+		t.Fatalf("step 1 want modal closed and reader/selecting kept: modal=%v selecting=%v reader=%v",
+			appUI.showQuoteModal, appUI.selectingLines, appUI.readerMobile)
+	}
+
+	// 2. 再按返回键退出划句模式，仍留在阅读页
+	tt.Key(0, ui.KeyBack)
+	tt.Frame()
+	if appUI.selectingLines || !appUI.readerMobile {
+		t.Fatalf("step 2 want selecting closed and reader kept: selecting=%v reader=%v",
+			appUI.selectingLines, appUI.readerMobile)
+	}
+
+	// 3. 再按返回键退出全屏阅读页回到书架
+	tt.Key(0, ui.KeyBack)
+	tt.Frame()
+	if appUI.readerMobile {
+		t.Fatalf("step 3 want mobile reader closed")
+	}
+
+	// 场景 B：书架整理模式 -> 「我的」二级子页 + 更新日志抽屉 -> 回到首页书架根视图
+	appUI.enterShelfOrganize("")
+	tt.Frame()
+	tt.Key(0, ui.KeyBack)
+	tt.Frame()
+	if appUI.shelfOrganizing {
+		t.Fatalf("step 4 want shelfOrganizing exited")
+	}
+
+	appUI.activeTab = components.TabProfile
+	appUI.profileSub = profileSubpageAbout
+	appUI.showChangelogModal = true
+	tt.Frame()
+	tt.Frame()
+
+	// 5. 关闭更新日志底部抽屉，停留在关于二级页
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if appUI.showChangelogModal || appUI.profileSub != profileSubpageAbout {
+		t.Fatalf("step 5 want changelog sheet closed on about subpage: sheet=%v sub=%v",
+			appUI.showChangelogModal, appUI.profileSub)
+	}
+
+	// 6. 关闭关于二级页，停留在「我的」主 Tab
+	tt.Key(0, ui.KeyBack)
+	tt.Frame()
+	if appUI.profileSub != profileSubpageNone || appUI.activeTab != components.TabProfile {
+		t.Fatalf("step 6 want profile subpage closed: sub=%v tab=%v", appUI.profileSub, appUI.activeTab)
+	}
+
+	// 7. 从「我的」主 Tab 返回到首页「书架」，随后到达根层级交还系统
+	tt.Key(0, ui.KeyBack)
+	tt.Frame()
+	if appUI.activeTab != components.TabShelf {
+		t.Fatalf("step 7 want return to TabShelf, got %v", appUI.activeTab)
+	}
+	if appUI.canNavigateBack(false) {
+		t.Fatalf("expected root shelf tab to yield back gesture to system")
+	}
+}

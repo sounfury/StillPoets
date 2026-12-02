@@ -53,3 +53,21 @@ func TestPoetryFontAndDefaultStacks(t *testing.T) {
 		}
 	}
 }
+
+func TestUIThemeAccentStatesStayInPaletteHue(t *testing.T) {
+	// 画册风与暗夜极简均为暖赤陶主色（R > B），按压/悬停/聚焦/选区色不得泄漏 MyGo 默认蓝色（B > R）。
+	for _, pal := range []Palette{Artbook(), DarkMinimal()} {
+		ut := pal.UITheme()
+		for name, col := range map[string]struct{ r, b uint8 }{
+			"Accent":        {ut.Accent.R, ut.Accent.B},
+			"AccentHover":   {ut.AccentHover.R, ut.AccentHover.B},
+			"AccentPressed": {ut.AccentPressed.R, ut.AccentPressed.B},
+			"Focus":         {ut.Focus.R, ut.Focus.B},
+			"Selection":     {ut.Selection.R, ut.Selection.B},
+		} {
+			if col.r <= col.b {
+				t.Fatalf("theme %q %s leaked blue hue: R=%d B=%d", pal.ID, name, col.r, col.b)
+			}
+		}
+	}
+}

@@ -130,6 +130,94 @@ func (a *AppUI) Render(c *ui.Context) {
 
 	// 所有轻弹窗与抽屉
 	a.renderModals(c, pal)
+
+	// 统一系统返回（Android 边缘滑动返回 / 实体返回键 / Escape）分层回退
+	a.handleBackNavigation(c, isTablet)
+}
+
+func (a *AppUI) closeMobileReader() {
+	a.mu.Lock()
+	a.openSeq++
+	a.mu.Unlock()
+	a.flushCurrentPoemDwell(false)
+	a.readerMobile = false
+	a.clearPoemSelectionState()
+}
+
+func (a *AppUI) hasActiveOverlay() bool {
+	return anyBool(
+		a.showAddModal,
+		a.showQuoteModal,
+		a.showGroupModal,
+		a.showSearchModal,
+		a.showTOCModal,
+		a.showTypoModal,
+		a.showQuoteDetail,
+		a.showNoteModal,
+		a.showChangelogModal,
+		a.showUpdateModal,
+		a.showFinishedModal,
+		a.showAuthorModal,
+		a.showBatchGroupModal,
+		a.showBatchMoreModal,
+		a.showShareCardModal,
+		a.poemCtxTarget != nil,
+	)
+}
+
+func anyBool(vals ...bool) bool {
+	for _, v := range vals {
+		if v {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *AppUI) canNavigateBack(isTablet bool) bool {
+	return anyBool(
+		a.selectingLines,
+		a.shelfOrganizing,
+		a.confirmDisconnect,
+		a.confirmDeleteFont != "",
+		!isTablet && a.readerMobile && a.activeBookID != "",
+		a.activeTab == components.TabProfile && a.profileSub != profileSubpageNone,
+		a.activeTab != components.TabShelf,
+	)
+}
+
+func (a *AppUI) navigateBackOneStep(isTablet bool) bool {
+	switch {
+	case a.selectingLines:
+		a.selectingLines = false
+		a.selectedLines = nil
+	case a.shelfOrganizing:
+		a.exitShelfOrganize()
+	case a.confirmDisconnect:
+		a.confirmDisconnect = false
+	case a.confirmDeleteFont != "":
+		a.confirmDeleteFont = ""
+	case !isTablet && a.readerMobile && a.activeBookID != "":
+		a.closeMobileReader()
+	case a.activeTab == components.TabProfile && a.profileSub != profileSubpageNone:
+		a.closeProfileSubpage()
+	case a.activeTab != components.TabShelf:
+		a.switchMainTab(components.TabShelf, true)
+	default:
+		return false
+	}
+	return true
+}
+
+func (a *AppUI) handleBackNavigation(c *ui.Context, isTablet bool) {
+	if a.hasActiveOverlay() || !a.canNavigateBack(isTablet) {
+		return
+	}
+	backed := c.Shortcut(0, ui.KeyBack)
+	escaped := c.Shortcut(0, ui.KeyEscape)
+	if backed || escaped {
+		a.navigateBackOneStep(isTablet)
+	}
 }
 
 func (a *AppUI) selectShelfSubTab(sub components.ShelfSubTab) {

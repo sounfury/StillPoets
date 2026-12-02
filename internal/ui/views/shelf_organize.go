@@ -501,6 +501,9 @@ func (a *AppUI) renderBatchMoreModal(c *ui.Context, pal theme.Palette) {
 
 		a.renderBatchMoreActions(c, pal, ids, allFinished, downloadedCount)
 	})
+	if !a.showBatchMoreModal {
+		a.confirmBatchDelete = false
+	}
 }
 
 func (a *AppUI) batchSelectionSummary(books []domain.Book) (allFinished bool, downloadedCount int) {

@@ -133,8 +133,18 @@ func (p Palette) UITheme() *ui.Theme {
 	var t *ui.Theme
 	if p.ID == PresetDarkMinimal {
 		t = ui.DarkTheme()
+		t.SurfacePressed = p.SurfaceMuted.Mix(ui.RGB(255, 255, 255), 0.08)
+		t.AccentHover = p.Accent.Mix(ui.RGB(255, 255, 255), 0.10)
+		t.AccentPressed = p.Accent.Mix(ui.RGB(0, 0, 0), 0.18)
+		t.Selection = p.Accent.Alpha(0.32)
+		t.Focus = p.Accent.Alpha(0.60)
 	} else {
 		t = ui.LightTheme()
+		t.SurfacePressed = p.SurfaceMuted.Mix(p.TextPrimary, 0.08)
+		t.AccentHover = p.Accent.Mix(ui.RGB(0, 0, 0), 0.10)
+		t.AccentPressed = p.Accent.Mix(ui.RGB(0, 0, 0), 0.22)
+		t.Selection = p.Accent.Alpha(0.22)
+		t.Focus = p.Accent.Alpha(0.55)
 	}
 	t.Background = p.Background
 	t.Surface = p.Surface

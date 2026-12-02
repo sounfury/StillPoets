@@ -43,7 +43,10 @@ func AnimatedDialog(c *ui.Context, open *bool, pal theme.Palette, opts DialogOpt
 			Background(ui.RGBA(0, 0, 0, 0.42)).
 			Transition(theme.BackdropTransition())
 
-		if back.Clicked() || back.OverlayShortcut(0, ui.KeyEscape) {
+		clicked := back.Clicked()
+		escaped := back.OverlayShortcut(0, ui.KeyEscape)
+		backed := back.OverlayShortcut(0, ui.KeyBack)
+		if clicked || escaped || backed {
 			*open = false
 		}
 
@@ -87,7 +90,11 @@ func AnimatedSheet(c *ui.Context, open *bool, pal theme.Palette, detents []float
 		Background: &bg,
 		Label:      label,
 	}, func() {
-		ui.Column(c).FillWidth().Grow(1).Basis(0).AlignItems(ui.Center).Padding(4, 18, 16, 18).Children(func() {
+		body := ui.Column(c).FillWidth().Grow(1).Basis(0).AlignItems(ui.Center).Padding(4, 18, 16, 18)
+		if *open && body.OverlayShortcut(0, ui.KeyBack) {
+			*open = false
+		}
+		body.Children(func() {
 			ui.Column(c).FillWidth().MaxWidth(560).Grow(1).Basis(0).Gap(12).Children(content)
 		})
 	})

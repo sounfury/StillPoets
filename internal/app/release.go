@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	DefaultAppVersion = "0.1.15"
+	DefaultAppVersion = "0.1.16"
 	GitHubRepoOwner   = "sounfury"
 	GitHubRepoName    = "StillPoets"
 	GitHubReleasesURL = "https://github.com/sounfury/StillPoets/releases"
